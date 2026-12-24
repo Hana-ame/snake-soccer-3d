@@ -1,0 +1,546 @@
+// ==================== HUD、菜单交互、AI 编辑器与键鼠/触屏输入 ====================
+import {
+  SNAKE_BASE_SPEED, MIN_BOOST_LEN, AI_PRESETS, IQ_LABELS,
+  DEFAULT_CUSTOM_AI_CODE
+} from './config.js';
+import { state, aiConfig, net, defaultNick, keys, inputState, touchJoy, hooks } from './state.js';
+import { sfx } from './audio.js';
+import { camera, renderer, setFieldSize } from './scene.js';
+import { compileCustomAI } from './ai.js';
+import {
+  sendToHost, broadcastLobbyState, hostCreateRoom, guestJoinRoom,
+  leaveLobbyToMenu, hostSwitchPlayerTeam, destroyPeer
+} from './network.js';
+
+export function initUI() {
+  const nickInput = document.getElementById('input-nickname');
+  if (nickInput && !nickInput.value) nickInput.value = defaultNick;
+  updateAISummaryLabel();
+}
+
+export function addFeed(text) {
+  if (state.controlMode === 'online' && net.role === 'host' && net.connected) {
+    broadcastToGuests({ t: 'feed', msg: text });
+  }
+  const feed = document.getElementById('event-feed');
+  const div = document.createElement('div');
+  div.className = 'feed-item glass px-3 py-1 rounded-xl text-xs font-semibold text-slate-100 shadow';
+  div.textContent = text;
+  feed.prepend(div);
+  while (feed.children.length > 4) feed.removeChild(feed.lastChild);
+  setTimeout(() => {
+    div.style.opacity = '0';
+    div.style.transition = 'opacity 0.3s';
+    setTimeout(() => div.remove(), 320);
+  }, 3400);
+}
+
+
+// ==================== HUD UPDATE ====================
+export function updateHUD() {
+  const mins = Math.floor(Math.max(0, state.timeLeft) / 60);
+  const secs = Math.floor(Math.max(0, state.timeLeft) % 60);
+  document.getElementById('timer-display').textContent =
+    `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+  const myCtrl = state.controlMode === 'online' ? net.myId : 'p1';
+  const p1 = state.snakes.find(s => s.controller === myCtrl);
+  if (p1) {
+    document.getElementById('p1-len-label').textContent = `长度: ${p1.bodyLength.toFixed(1)} · 速度 ${(p1.currentSpeed || SNAKE_BASE_SPEED).toFixed(1)}`;
+    const st = document.getElementById('p1-status-label');
+    if (!p1.alive) {
+      st.textContent = `复活 ${Math.ceil(p1.respawnTimer)}s`;
+      st.className = 'text-rose-400';
+    } else if (p1.boosting) {
+      st.textContent = '🚀 加速拉屎中';
+      st.className = 'text-amber-300';
+    } else if (p1.bodyLength <= MIN_BOOST_LEN) {
+      st.textContent = '短身不可加速';
+      st.className = 'text-slate-400';
+    } else {
+      st.textContent = '可加速 · 力度↑';
+      st.className = 'text-emerald-400';
+    }
+  }
+
+  const bar = document.getElementById('powerup-bar');
+  const pills = [];
+  if (p1 && p1.alive) {
+    if (p1.buffs.power > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-orange-300">⚡ 爆射 ${p1.buffs.power.toFixed(1)}s</span>`);
+    if (p1.buffs.shield > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-sky-300">🛡️ 护盾 ${p1.buffs.shield.toFixed(1)}s</span>`);
+    if (p1.buffs.magnet > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-purple-300">🧲 磁铁 ${p1.buffs.magnet.toFixed(1)}s</span>`);
+  }
+  if (state.giantBallTimer > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-amber-300">💣 巨型足球 ${state.giantBallTimer.toFixed(1)}s</span>`);
+  if (state.freezeTeamTimer.red > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 红队冰冻 ${state.freezeTeamTimer.red.toFixed(1)}s</span>`);
+  if (state.freezeTeamTimer.blue > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 蓝队冰冻 ${state.freezeTeamTimer.blue.toFixed(1)}s</span>`);
+
+  bar.innerHTML = pills.join('');
+}
+
+
+// ==================== UI BUTTON LISTENERS ====================
+document.getElementById('tab-home-local').addEventListener('click', () => {
+  document.getElementById('panel-home-local').classList.remove('hidden');
+  document.getElementById('panel-home-online').classList.add('hidden');
+  document.getElementById('tab-home-local').className = 'py-2 rounded-xl text-xs font-black bg-sky-500 text-slate-950 shadow transition';
+  document.getElementById('tab-home-online').className = 'py-2 rounded-xl text-xs font-black text-slate-300 hover:bg-white/10 transition';
+  if (state.controlMode === 'online') state.controlMode = '1p';
+});
+document.getElementById('tab-home-online').addEventListener('click', () => {
+  document.getElementById('panel-home-local').classList.add('hidden');
+  document.getElementById('panel-home-online').classList.remove('hidden');
+  document.getElementById('tab-home-online').className = 'py-2 rounded-xl text-xs font-black bg-emerald-500 text-slate-950 shadow transition';
+  document.getElementById('tab-home-local').className = 'py-2 rounded-xl text-xs font-black text-slate-300 hover:bg-white/10 transition';
+});
+
+document.querySelectorAll('.ctrl-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.controlMode = btn.dataset.ctrl;
+    document.querySelectorAll('.ctrl-btn').forEach(b => {
+      const active = b.dataset.ctrl === state.controlMode;
+      b.className = `ctrl-btn px-3 py-1.5 rounded-xl text-xs font-bold ${active ? 'bg-sky-500 text-white shadow' : 'bg-white/10 text-slate-300 hover:bg-white/15'}`;
+    });
+    document.getElementById('local-side-row').classList.toggle('hidden', state.controlMode === '2p');
+  });
+});
+
+document.querySelectorAll('.local-side-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.localSide = btn.dataset.side;
+    document.querySelectorAll('.local-side-btn').forEach(b => {
+      const active = b.dataset.side === state.localSide;
+      b.className = `local-side-btn px-4 py-1.5 rounded-xl text-xs font-bold transition ${
+        active
+          ? (state.localSide === 'blue' ? 'bg-sky-500 text-white shadow' : 'bg-rose-500 text-white shadow')
+          : 'bg-white/10 text-slate-300 hover:bg-white/15'
+      }`;
+    });
+  });
+});
+
+document.getElementById('btn-peer-host').addEventListener('click', hostCreateRoom);
+document.getElementById('btn-peer-join').addEventListener('click', guestJoinRoom);
+document.getElementById('btn-lobby-leave').addEventListener('click', leaveLobbyToMenu);
+document.getElementById('btn-lobby-start').addEventListener('click', () => hooks.startMatch());
+document.getElementById('btn-lobby-ai').addEventListener('click', openAIModal);
+
+document.getElementById('btn-join-blue').addEventListener('click', () => {
+  if (net.role === 'host') hostSwitchPlayerTeam('host', 'blue');
+  else if (net.role === 'guest') sendToHost({ t: 'switch_team', team: 'blue' });
+});
+document.getElementById('btn-join-red').addEventListener('click', () => {
+  if (net.role === 'host') hostSwitchPlayerTeam('host', 'red');
+  else if (net.role === 'guest') sendToHost({ t: 'switch_team', team: 'red' });
+});
+document.getElementById('btn-lobby-ready').addEventListener('click', () => {
+  if (net.role === 'guest') sendToHost({ t: 'ready' });
+});
+
+document.querySelectorAll('.lobby-size-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (net.role !== 'host') return;
+    const newSize = parseInt(btn.dataset.lsize, 10);
+    const maxUsed = Math.max(
+      net.lobbyPlayers.filter(p => p.team === 'blue').length,
+      net.lobbyPlayers.filter(p => p.team === 'red').length
+    );
+    if (newSize < maxUsed) return;
+    state.teamSize = newSize;
+    broadcastLobbyState();
+  });
+});
+
+document.querySelectorAll('.fsize-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    setFieldSize(btn.dataset.fsize);
+  });
+});
+
+document.querySelectorAll('.lobby-fsize-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (net.role !== 'host') return;
+    setFieldSize(btn.dataset.lfsize);
+    broadcastLobbyState();
+  });
+});
+
+document.getElementById('btn-peer-copy').addEventListener('click', () => {
+  if (!net.roomCode) return;
+  const btn = document.getElementById('btn-peer-copy');
+  const done = () => {
+    btn.textContent = '✅ 已复制';
+    setTimeout(() => { btn.textContent = '📋 复制房间码'; }, 1600);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(net.roomCode).then(done).catch(() => {});
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = net.roomCode;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (_) {}
+    document.body.removeChild(ta);
+    done();
+  }
+});
+
+document.querySelectorAll('.size-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.teamSize = parseInt(btn.dataset.size, 10);
+    document.querySelectorAll('.size-btn').forEach(b => {
+      const active = parseInt(b.dataset.size, 10) === state.teamSize;
+      b.className = `size-btn px-3 py-1.5 rounded-xl text-xs font-bold ${active ? 'bg-emerald-500 text-white shadow' : 'bg-white/10 text-slate-300 hover:bg-white/15'}`;
+    });
+  });
+});
+
+document.getElementById('btn-start').addEventListener('click', () => hooks.startMatch());
+document.getElementById('btn-play-again').addEventListener('click', () => hooks.startMatch());
+document.getElementById('btn-restart-from-pause').addEventListener('click', () => hooks.startMatch());
+document.getElementById('btn-resume').addEventListener('click', () => hooks.resumeGame());
+
+document.getElementById('btn-pause').addEventListener('click', () => {
+  if (state.gameState === 'playing') hooks.pauseGame();
+  else if (state.gameState === 'paused') hooks.resumeGame();
+});
+
+const backToMenu = () => {
+  state.gameState = 'menu';
+  document.getElementById('pause-overlay').classList.add('hidden');
+  document.getElementById('gameover-overlay').classList.add('hidden');
+  if (state.controlMode === 'online' && net.connected) {
+    openLobbyScreen();
+  } else {
+    document.getElementById('menu-overlay').classList.remove('hidden');
+  }
+};
+document.getElementById('btn-back-menu').addEventListener('click', backToMenu);
+document.getElementById('btn-gameover-menu').addEventListener('click', backToMenu);
+
+document.getElementById('btn-mute').addEventListener('click', e => {
+  sfx.init();
+  sfx.muted = !sfx.muted;
+  e.currentTarget.textContent = sfx.muted ? '🔇' : '🔊';
+});
+
+document.getElementById('btn-cam').addEventListener('click', e => {
+  state.cameraMode = state.cameraMode === 'broadcast' ? 'follow' : 'broadcast';
+  e.currentTarget.textContent = state.cameraMode === 'broadcast' ? '🎥 全场' : '🎥 跟随';
+});
+
+// ==================== AI CUSTOMIZATION UI ====================
+export function updateAISummaryLabel() {
+  const bName = aiConfig.blue.useCode ? '💻JS代码' : (AI_PRESETS[aiConfig.blue.preset] ? `${AI_PRESETS[aiConfig.blue.preset].label}(IQ${aiConfig.blue.iq})` : `自定义(IQ${aiConfig.blue.iq})`);
+  const rName = aiConfig.red.useCode ? '💻JS代码' : (AI_PRESETS[aiConfig.red.preset] ? `${AI_PRESETS[aiConfig.red.preset].label}(IQ${aiConfig.red.iq})` : `自定义(IQ${aiConfig.red.iq})`);
+  document.getElementById('menu-ai-summary').textContent = `蓝AI: ${bName} · 红AI: ${rName}`;
+}
+
+export function syncAIModalUI() {
+  const cfg = aiConfig[state.aiEditingTeam];
+  const isBlue = state.aiEditingTeam === 'blue';
+  document.getElementById('ai-tab-blue').className =
+    `py-2 rounded-xl text-xs font-bold transition ${isBlue ? 'bg-sky-500 text-white shadow' : 'text-slate-300 hover:bg-white/10'}`;
+  document.getElementById('ai-tab-red').className =
+    `py-2 rounded-xl text-xs font-bold transition ${!isBlue ? 'bg-rose-500 text-white shadow' : 'text-slate-300 hover:bg-white/10'}`;
+
+  document.querySelectorAll('.ai-preset-btn').forEach(btn => {
+    const active = btn.dataset.preset === cfg.preset;
+    btn.className = `ai-preset-btn px-2.5 py-2 rounded-xl text-xs font-bold transition text-left ${
+      active
+        ? (isBlue ? 'bg-sky-500/30 border border-sky-400 text-white' : 'bg-rose-500/30 border border-rose-400 text-white')
+        : 'bg-white/10 border border-transparent text-slate-200 hover:bg-white/20'
+    }`;
+  });
+
+  document.getElementById('slider-iq').value = cfg.iq;
+  document.getElementById('val-iq').textContent = IQ_LABELS[cfg.iq] || cfg.iq;
+  document.getElementById('slider-aggr').value = cfg.aggression;
+  document.getElementById('val-aggr').textContent = `${cfg.aggression}%`;
+  document.getElementById('slider-boost').value = cfg.boostFreq;
+  document.getElementById('val-boost').textContent = `${cfg.boostFreq}%`;
+  document.getElementById('slider-def').value = cfg.defense;
+  document.getElementById('val-def').textContent = `${cfg.defense}%`;
+
+  // Sync Built-in vs Custom JS Code mode
+  const useCode = !!cfg.useCode;
+  document.getElementById('ai-builtin-panel').classList.toggle('hidden', useCode);
+  document.getElementById('ai-code-panel').classList.toggle('hidden', !useCode);
+  document.getElementById('ai-mode-builtin').className =
+    `py-1.5 rounded-lg text-xs font-bold transition ${!useCode ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:bg-white/10'}`;
+  document.getElementById('ai-mode-code').className =
+    `py-1.5 rounded-lg text-xs font-bold transition ${useCode ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:bg-white/10'}`;
+
+  const ed = document.getElementById('ai-code-editor');
+  if (ed.value !== cfg.code) ed.value = cfg.code;
+  const stEl = document.getElementById('ai-code-status');
+  if (cfg.lastError) {
+    stEl.textContent = '❌ ' + cfg.lastError;
+    stEl.className = 'text-[11px] font-semibold text-rose-400 truncate';
+  } else if (cfg.useCode && cfg.compiledFn) {
+    stEl.textContent = '✅ 代码已编译并启用';
+    stEl.className = 'text-[11px] font-semibold text-emerald-400 truncate';
+  } else {
+    stEl.textContent = '编辑后点击「编译生效」或「保存并应用」';
+    stEl.className = 'text-[11px] font-semibold text-slate-400 truncate';
+  }
+  updateAISummaryLabel();
+}
+
+export function openAIModal() {
+  state.aiReturnState = state.gameState;
+  if (state.gameState === 'playing') state.gameState = 'paused';
+  syncAIModalUI();
+  document.getElementById('ai-overlay').classList.remove('hidden');
+  document.getElementById('ai-overlay').classList.add('flex');
+}
+
+export function closeAIModal() {
+  document.getElementById('ai-overlay').classList.add('hidden');
+  document.getElementById('ai-overlay').classList.remove('flex');
+  updateAISummaryLabel();
+  if (state.aiReturnState === 'playing') {
+    state.gameState = 'playing';
+    addFeed('🤖 AI 战术设定已实时生效!');
+  } else if (state.controlMode === 'online' && net.role === 'host') {
+    broadcastLobbyState();
+  }
+}
+
+document.getElementById('btn-open-ai-menu').addEventListener('click', openAIModal);
+document.getElementById('btn-ai-hud').addEventListener('click', openAIModal);
+document.getElementById('btn-ai-close').addEventListener('click', closeAIModal);
+document.getElementById('btn-ai-apply').addEventListener('click', closeAIModal);
+
+document.getElementById('ai-tab-blue').addEventListener('click', () => { state.aiEditingTeam = 'blue'; syncAIModalUI(); });
+document.getElementById('ai-tab-red').addEventListener('click', () => { state.aiEditingTeam = 'red'; syncAIModalUI(); });
+
+document.querySelectorAll('.ai-preset-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const p = AI_PRESETS[btn.dataset.preset];
+    if (!p) return;
+    aiConfig[state.aiEditingTeam] = {
+      preset: btn.dataset.preset,
+      iq: p.iq,
+      aggression: p.aggression,
+      boostFreq: p.boostFreq,
+      defense: p.defense
+    };
+    syncAIModalUI();
+  });
+});
+
+document.getElementById('slider-iq').addEventListener('input', e => {
+  aiConfig[state.aiEditingTeam].iq = parseInt(e.target.value, 10);
+  aiConfig[state.aiEditingTeam].preset = 'custom';
+  syncAIModalUI();
+});
+document.getElementById('slider-aggr').addEventListener('input', e => {
+  aiConfig[state.aiEditingTeam].aggression = parseInt(e.target.value, 10);
+  aiConfig[state.aiEditingTeam].preset = 'custom';
+  syncAIModalUI();
+});
+document.getElementById('slider-boost').addEventListener('input', e => {
+  aiConfig[state.aiEditingTeam].boostFreq = parseInt(e.target.value, 10);
+  aiConfig[state.aiEditingTeam].preset = 'custom';
+  syncAIModalUI();
+});
+document.getElementById('slider-def').addEventListener('input', e => {
+  aiConfig[state.aiEditingTeam].defense = parseInt(e.target.value, 10);
+  aiConfig[state.aiEditingTeam].preset = 'custom';
+  syncAIModalUI();
+});
+
+document.getElementById('ai-mode-builtin').addEventListener('click', () => {
+  aiConfig[state.aiEditingTeam].useCode = false;
+  syncAIModalUI();
+});
+document.getElementById('ai-mode-code').addEventListener('click', () => {
+  aiConfig[state.aiEditingTeam].useCode = true;
+  if (!aiConfig[state.aiEditingTeam].compiledFn) compileCustomAI(state.aiEditingTeam);
+  syncAIModalUI();
+});
+document.getElementById('ai-code-editor').addEventListener('input', e => {
+  aiConfig[state.aiEditingTeam].code = e.target.value;
+});
+document.getElementById('btn-ai-code-reset').addEventListener('click', () => {
+  aiConfig[state.aiEditingTeam].code = DEFAULT_CUSTOM_AI_CODE;
+  compileCustomAI(state.aiEditingTeam);
+  syncAIModalUI();
+});
+document.getElementById('btn-ai-code-compile').addEventListener('click', () => {
+  aiConfig[state.aiEditingTeam].code = document.getElementById('ai-code-editor').value;
+  aiConfig[state.aiEditingTeam].useCode = true;
+  compileCustomAI(state.aiEditingTeam);
+  syncAIModalUI();
+});
+document.getElementById('btn-ai-apply').addEventListener('click', () => {
+  if (aiConfig[state.aiEditingTeam].useCode) {
+    aiConfig[state.aiEditingTeam].code = document.getElementById('ai-code-editor').value;
+    compileCustomAI(state.aiEditingTeam);
+  }
+});
+
+document.getElementById('btn-ai-copy-both').addEventListener('click', () => {
+  const other = state.aiEditingTeam === 'blue' ? 'red' : 'blue';
+  aiConfig[other] = { ...aiConfig[state.aiEditingTeam] };
+  if (aiConfig[other].useCode) compileCustomAI(other);
+  syncAIModalUI();
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+
+
+window.addEventListener('keydown', e => {
+  sfx.init();
+  keys[e.code] = true;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    if (state.gameState === 'playing') e.preventDefault();
+  }
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (state.gameState === 'playing') hooks.pauseGame();
+    else if (state.gameState === 'paused') hooks.resumeGame();
+  }
+
+  // Immediate crisp turn on fresh keydown (ignore key-repeat)
+  if (state.gameState === 'playing' && !e.repeat) {
+    if (state.controlMode === 'online' && net.role === 'guest') {
+      let gDir = null;
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') gDir = 0;
+      else if (e.code === 'KeyS' || e.code === 'ArrowDown') gDir = 1;
+      else if (e.code === 'KeyA' || e.code === 'ArrowLeft') gDir = 2;
+      else if (e.code === 'KeyW' || e.code === 'ArrowUp') gDir = 3;
+      if (gDir !== null) sendToHost({ t: 'turn', dir: gDir });
+    } else {
+      hooks.pumpSimulation();
+      const myCtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
+      const p1 = state.snakes.find(s => s.controller === myCtrlId);
+      const allowArrowsP1 = (state.controlMode === '1p' || (state.controlMode === 'online' && net.role === 'host'));
+      if (p1 && p1.alive) {
+        if (e.code === 'KeyD' || (allowArrowsP1 && e.code === 'ArrowRight')) p1.requestTurn(0, true);
+        else if (e.code === 'KeyS' || (allowArrowsP1 && e.code === 'ArrowDown')) p1.requestTurn(1, true);
+        else if (e.code === 'KeyA' || (allowArrowsP1 && e.code === 'ArrowLeft')) p1.requestTurn(2, true);
+        else if (e.code === 'KeyW' || (allowArrowsP1 && e.code === 'ArrowUp')) p1.requestTurn(3, true);
+      }
+      if (state.controlMode === '2p') {
+        const p2 = state.snakes.find(s => s.controller === 'p2');
+        if (p2 && p2.alive) {
+          if (e.code === 'ArrowRight') p2.requestTurn(0, true);
+          else if (e.code === 'ArrowDown') p2.requestTurn(1, true);
+          else if (e.code === 'ArrowLeft') p2.requestTurn(2, true);
+          else if (e.code === 'ArrowUp') p2.requestTurn(3, true);
+        }
+      }
+    }
+  }
+
+  updateBoostKeys();
+});
+
+window.addEventListener('keyup', e => {
+  keys[e.code] = false;
+  updateBoostKeys();
+});
+
+function updateBoostKeys() {
+  if (state.controlMode === 'online' && net.role === 'guest') {
+    const b = !!(keys['Space'] || keys['ShiftLeft'] || keys['ShiftRight'] || keys['Enter']);
+    if (b !== inputState.p1Boost) {
+      inputState.p1Boost = b;
+      sendToHost({ t: 'boost', on: b });
+    }
+  } else if (state.controlMode === '1p' || state.controlMode === 'online') {
+    inputState.p1Boost = !!(keys['Space'] || keys['ShiftLeft'] || keys['ShiftRight']);
+    inputState.p2Boost = false;
+  } else {
+    inputState.p1Boost = !!(keys['Space'] || keys['ShiftLeft']);
+    inputState.p2Boost = !!(keys['Enter'] || keys['ShiftRight'] || keys['Slash'] || keys['Numpad0']);
+  }
+}
+
+
+
+// 4-way snapped Touch Joystick
+const joyZone = document.getElementById('joystick-zone');
+const joyKnob = document.getElementById('joystick-knob');
+let joyTouchId = null;
+
+function handleJoyMove(clientX, clientY) {
+  const rect = joyZone.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const maxR = rect.width / 2 - 22;
+  let dx = clientX - cx;
+  let dz = clientY - cy;
+  const d = Math.hypot(dx, dz);
+  if (d > maxR) {
+    dx = (dx / d) * maxR;
+    dz = (dz / d) * maxR;
+  }
+  joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dz}px))`;
+
+  if (d > maxR * 0.25) {
+    const nd = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 2) : (dz > 0 ? 1 : 3);
+    if (nd !== touchJoy.dir) {
+      touchJoy.dir = nd;
+      if (state.controlMode === 'online' && net.role === 'guest' && state.gameState === 'playing') {
+        sendToHost({ t: 'turn', dir: nd });
+      }
+    }
+  } else {
+    touchJoy.dir = null;
+  }
+}
+
+joyZone.addEventListener('touchstart', e => {
+  sfx.init();
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  joyTouchId = t.identifier;
+  touchJoy.active = true;
+  handleJoyMove(t.clientX, t.clientY);
+}, { passive: false });
+
+joyZone.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) handleJoyMove(t.clientX, t.clientY);
+  }
+}, { passive: false });
+
+const endJoy = e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) {
+      joyTouchId = null;
+      touchJoy.active = false;
+      touchJoy.dir = null;
+      joyKnob.style.transform = 'translate(-50%, -50%)';
+    }
+  }
+};
+joyZone.addEventListener('touchend', endJoy);
+joyZone.addEventListener('touchcancel', endJoy);
+
+const btnTouchBoost = document.getElementById('btn-touch-boost');
+btnTouchBoost.addEventListener('touchstart', e => {
+  sfx.init();
+  e.preventDefault();
+  inputState.p1Boost = true;
+  if (state.controlMode === 'online' && net.role === 'guest') sendToHost({ t: 'boost', on: true });
+}, { passive: false });
+const endTouchBoost = () => {
+  inputState.p1Boost = false;
+  if (state.controlMode === 'online' && net.role === 'guest') sendToHost({ t: 'boost', on: false });
+};
+btnTouchBoost.addEventListener('touchend', endTouchBoost);
+btnTouchBoost.addEventListener('touchcancel', endTouchBoost);
+
+
+hooks.addFeed = addFeed;
+hooks.updateHUD = updateHUD;
+hooks.updateAISummaryLabel = updateAISummaryLabel;
+hooks.openAIModal = openAIModal;

@@ -1,0 +1,11 @@
+{
+  "name": "snake-soccer-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "蛇球大战 3D — 零构建原生 ES Modules + Three.js + PeerJS 贪吃蛇足球对战游戏（可直接部署 GitHub Pages）",
+  "scripts": {
+    "dev": "npx serve .",
+    "dev:py": "python3 -m http.server 8000"
+  }
+}
