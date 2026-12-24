@@ -10,8 +10,8 @@ import {
 } from './scene.js';
 import { clearEntities, spawnTeams, spawnFood, spawnPowerup, updateParticles } from './entities.js';
 import {
-  stepBallPhysics, resolveCollisions, triggerChaosEvent,
-  recordReplayFrame, applyReplayFrame, updateEmotes
+  stepBallPhysics, resolveCollisions, activateDoubleBall, triggerChaosEvent,
+  hideReplayPowerups, recordReplayFrame, applyReplayFrame, updateEmotes
 } from './physics.js';
 import { broadcastToGuests, broadcastStateToGuest } from './network.js';
 import { initUI, addFeed, updateHUD } from './ui.js';
@@ -31,6 +31,7 @@ export function startMatch() {
   state.giantBallTimer = 0;
   state.giantGoalTimer = 0;
   state.doubleBallTimer = 0;
+  state.finalDoubleBallTriggered = false;
   state.nextChaosTime = 90;
   state.suddenDeath = false;
   state.shrinkInset = 0;
@@ -128,6 +129,13 @@ export function stepSimulation(fixedDt) {
         state.nextChaosTime -= 30;
         triggerChaosEvent();
       }
+      if (!state.finalDoubleBallTriggered && state.timeLeft <= 35) {
+        state.finalDoubleBallTriggered = true;
+        if (!extraBall.active) {
+          sfx.play('powerup');
+          activateDoubleBall('🔥 终场冲刺：⚽⚽ 双球时刻！持续至进球才消失！');
+        }
+      }
       if (state.timeLeft <= 0) {
         state.timeLeft = 0;
         if (state.scoreBlue === state.scoreRed) {
@@ -147,10 +155,6 @@ export function stepSimulation(fixedDt) {
     }
 
     if (state.giantBallTimer > 0) state.giantBallTimer = Math.max(0, state.giantBallTimer - fixedDt);
-    if (state.doubleBallTimer > 0) {
-      state.doubleBallTimer -= fixedDt;
-      if (state.doubleBallTimer <= 0) { extraBall.deactivate(); addFeed('⚽ 双球时刻结束'); }
-    }
     if (state.giantGoalTimer > 0) {
       state.giantGoalTimer -= fixedDt;
       if (state.giantGoalTimer <= 0) {
@@ -215,10 +219,12 @@ export function stepSimulation(fixedDt) {
     state.goalPauseTimer -= fixedDt;
     if (state.goalPauseTimer <= 0) {
       state.replayActive = false;
+      hideReplayPowerups();
       const rb = document.getElementById('replay-badge');
       if (rb) rb.classList.add('hidden');
       document.getElementById('center-banner').classList.add('hidden');
       ball.reset();
+      extraBall.deactivate();
       state.snakes.forEach(s => s.resetPosition(true));
       state.gameState = 'playing';
       if (state.controlMode === 'online' && net.role === 'host') broadcastStateToGuest();
@@ -293,6 +299,10 @@ export function animate(now) {
     for (let i = 0; i < state.powerups.length; i++) {
       state.powerups[i].core.rotation.y += 2.5 * dt;
       state.powerups[i].mesh.position.y = 1.15 + Math.sin(elapsed * 4 + i) * 0.25;
+      if (state.powerups[i].shadow) {
+        state.powerups[i].shadow.position.y = 0.03 - state.powerups[i].mesh.position.y;
+        state.powerups[i].shadow.scale.setScalar(1.18 - (state.powerups[i].mesh.position.y - 0.9) * 0.35);
+      }
     }
   } else if (state.gameState === 'playing') {
     // Rebuild 3D tube meshes once per rendered frame (decoupled from 60Hz physics)
@@ -316,6 +326,10 @@ export function animate(now) {
       pu.core.rotation.y += 2.5 * dt;
       pu.core.rotation.x += 1.4 * dt;
       pu.mesh.position.y = 1.15 + Math.sin(elapsed * 4 + i) * 0.25;
+      if (pu.shadow) {
+        pu.shadow.position.y = 0.03 - pu.mesh.position.y;
+        pu.shadow.scale.setScalar(1.18 - (pu.mesh.position.y - 0.9) * 0.35);
+      }
       if (pu.age > pu.maxAge) {
         scene.remove(pu.mesh);
         state.powerups.splice(i, 1);
@@ -358,7 +372,7 @@ export function animate(now) {
     }
   }
 
-  updateParticles(dt);
+  updateParticles(dt * (state.replayActive ? 0.4 : 1));
   updateCamera(dt, elapsed);
   updateEmotes(dt);
   renderer.render(scene, camera);

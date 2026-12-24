@@ -8,7 +8,8 @@ import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
 import {
   scene, camera, ballGroup, ballMesh, ballRing,
-  extraBallGroup, buildStadium, updateShrinkVisuals
+  extraBallGroup, extraBallMesh, contactShadowGeo, contactShadowMat,
+  buildStadium, updateShrinkVisuals
 } from './scene.js';
 import { distToSegmentSq } from './ai.js';
 import { spawnParticles, spawnFood } from './entities.js';
@@ -137,15 +138,42 @@ export function stepSingleBall(b, dt, checkGoal) {
     const curving = Math.abs(b.spin) > 2.2;
     b.ring.material.color.setHex(curving ? 0x22d3ee : 0xf97316);
     b.ring.material.opacity = bSpd > 2.2 ? Math.min(0.88, (bSpd - 2.2) / 14) : 0;
+  } else {
+    b.ring.material.color.setHex(0xfacc15);
+    b.ring.material.opacity = 0.65;
+  }
+
+  // Idle ball detection: flash after 4.0s away from center, respawn at center after 6.5s
+  if (checkGoal && state.gameState === 'playing') {
+    if (bSpd < 0.35 && (Math.abs(b.x) > 3.5 || Math.abs(b.z) > 3.5)) {
+      b.idleTimer = (b.idleTimer || 0) + dt;
+      if (b.idleTimer >= 6.5) {
+        b.x = 0;
+        b.z = (b === extraBall && Math.hypot(ball.x, ball.z) < 3.0) ? (Math.random() < 0.5 ? -3.2 : 3.2) : 0;
+        b.vx = 0; b.vz = 0; b.spin = 0; b.idleTimer = 0;
+        b.mesh.visible = true;
+        b.meshGroup.position.set(b.x, b.r, b.z);
+        spawnParticles(b.x, 1.4, b.z, b === extraBall ? 0xfacc15 : 0x38bdf8, 8, 9);
+        sfx.play('powerup');
+        hooks.addFeed(b === extraBall ? '⚽ 金球长时间静止，已回中圈重新发球！' : '⚽ 足球长时间静止，已回中圈重新发球！');
+      } else if (b.idleTimer >= 4.0) {
+        b.mesh.visible = Math.floor(b.idleTimer * 12) % 2 === 0;
+        b.ring.material.color.setHex(0xfacc15);
+        b.ring.material.opacity = 0.85;
+      } else {
+        b.mesh.visible = true;
+      }
+    } else {
+      b.idleTimer = 0;
+      b.mesh.visible = true;
+    }
   }
 
   // Goal detection: ball CENTER crosses goal line inside goal mouth
   if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H) {
     if (b.x < -state.HALF_W) {
-      if (b === extraBall) extraBall.deactivate();
       onGoalScored('red');
     } else if (b.x > state.HALF_W) {
-      if (b === extraBall) extraBall.deactivate();
       onGoalScored('blue');
     }
   }
@@ -488,20 +516,28 @@ export function updateEmotes(dt) {
   }
 }
 
+export function activateDoubleBall(feedMsg) {
+  if (extraBall.active) return;
+  extraBall.active = true;
+  extraBall.x = 0;
+  extraBall.z = (Math.random() - 0.5) * (state.HALF_H * 0.6);
+  extraBall.vx = (Math.random() < 0.5 ? -1 : 1) * 8;
+  extraBall.vz = (Math.random() - 0.5) * 6;
+  extraBall.spin = 0;
+  extraBall.idleTimer = 0;
+  extraBall.r = BALL_BASE_R;
+  extraBallMesh.visible = true;
+  extraBallGroup.visible = true;
+  extraBallGroup.position.set(extraBall.x, extraBall.r, extraBall.z);
+  hooks.addFeed(feedMsg || '🎉 ⚽⚽ 双球时刻开启！两颗球都能进球，直到进球才消失！');
+}
+
 export function triggerChaosEvent() {
-  const pick = ['double_ball', 'giant_goal', 'golden_rain'][Math.floor(Math.random() * 3)];
+  const pool = extraBall.active ? ['giant_goal', 'golden_rain'] : ['double_ball', 'giant_goal', 'golden_rain'];
+  const pick = pool[Math.floor(Math.random() * pool.length)];
   sfx.play('powerup');
   if (pick === 'double_ball') {
-    state.doubleBallTimer = 12.0;
-    extraBall.active = true;
-    extraBall.x = 0;
-    extraBall.z = (Math.random() - 0.5) * (state.HALF_H * 0.6);
-    extraBall.vx = (Math.random() < 0.5 ? -1 : 1) * 8;
-    extraBall.vz = (Math.random() - 0.5) * 6;
-    extraBall.spin = 0;
-    extraBall.r = BALL_BASE_R;
-    extraBallGroup.visible = true;
-    hooks.addFeed('🎉 中场狂欢：⚽⚽ 双球时刻（12秒）！两颗球都能进球！');
+    activateDoubleBall('🎉 中场狂欢：⚽⚽ 双球时刻！持续至下次进球！');
   } else if (pick === 'giant_goal') {
     state.giantGoalTimer = 10.0;
     state.GOAL_HALF_H = Math.min(state.HALF_H - 2.4, state.baseGoalHalfH * 1.48);
@@ -515,10 +551,42 @@ export function triggerChaosEvent() {
   }
 }
 
+const replayPowerupPool = [];
+let replayPrevPowerups = [];
+export function ensureReplayPowerupMesh(idx) {
+  while (replayPowerupPool.length <= idx) {
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.85, 0),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.55 })
+    );
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.18, 0.08, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    const shadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+    shadow.scale.setScalar(1.05);
+    shadow.position.y = -1.07;
+    g.add(core, ring, shadow);
+    g.visible = false;
+    scene.add(g);
+    replayPowerupPool.push({ group: g, core, ring, shadow });
+  }
+  return replayPowerupPool[idx];
+}
+
+export function hideReplayPowerups() {
+  for (const rp of replayPowerupPool) rp.group.visible = false;
+  replayPrevPowerups = [];
+  for (const pu of state.powerups) pu.mesh.visible = true;
+}
+
 export function recordReplayFrame() {
   state.replayBuffer.push({
     b: [ball.x, ball.z, ball.r],
     eb: extraBall.active ? [extraBall.x, extraBall.z, extraBall.r] : null,
+    pus: state.powerups.map(p => [p.x, p.z, p.spec.color]),
     snakes: state.snakes.map(s => ({
       id: s.id, a: s.alive, x: s.x, z: s.z, d: s.dir,
       pts: s.points.map(p => ({ x: p.x, z: p.z }))
@@ -530,17 +598,54 @@ export function recordReplayFrame() {
 export function applyReplayFrame(frame) {
   if (!frame) return;
   ball.x = frame.b[0]; ball.z = frame.b[1]; ball.r = frame.b[2];
+  ballMesh.visible = true;
   ballGroup.position.set(ball.x, ball.r, ball.z);
   ballGroup.scale.setScalar(ball.r / BALL_BASE_R);
   if (frame.eb) {
+    extraBallMesh.visible = true;
     extraBallGroup.visible = true;
     extraBallGroup.position.set(frame.eb[0], frame.eb[2], frame.eb[1]);
   } else {
     extraBallGroup.visible = false;
   }
+  const framePus = frame.pus || [];
+  for (const prev of replayPrevPowerups) {
+    const stillThere = framePus.some(p => Math.abs(p[0] - prev[0]) < 0.25 && Math.abs(p[1] - prev[1]) < 0.25);
+    if (!stillThere) {
+      spawnParticles(prev[0], 1.2, prev[1], prev[2], 6, 8);
+      sfx.play('powerup');
+    }
+  }
+  replayPrevPowerups = framePus;
+  for (let i = 0; i < framePus.length; i++) {
+    const [px, pz, col] = framePus[i];
+    const rp = ensureReplayPowerupMesh(i);
+    rp.group.visible = true;
+    const py = 1.15 + Math.sin(state.replayCursor * 0.08 + i) * 0.22;
+    rp.group.position.set(px, py, pz);
+    rp.core.material.color.setHex(col);
+    rp.core.material.emissive.setHex(col);
+    rp.ring.material.color.setHex(col);
+    rp.core.rotation.y += 0.06;
+    rp.core.rotation.x += 0.03;
+    rp.shadow.position.y = 0.03 - py;
+    rp.shadow.scale.setScalar(1.18 - (py - 0.9) * 0.35);
+  }
+  for (let i = framePus.length; i < replayPowerupPool.length; i++) {
+    replayPowerupPool[i].group.visible = false;
+  }
   for (const fs of frame.snakes) {
     const s = state.snakes.find(x => x.id === fs.id);
     if (!s) continue;
+    if (s._replayPrevAlive === true && !fs.a) {
+      const dx = Number.isFinite(fs.x) ? fs.x : s.x;
+      const dz = Number.isFinite(fs.z) ? fs.z : s.z;
+      spawnParticles(dx, 0.85, dz, s.primaryHex, 8, 11);
+      spawnParticles(dx, 0.85, dz, 0xfef08a, 5, 8);
+      sfx.play('crush');
+      state.screenShake = Math.max(state.screenShake, 0.35);
+    }
+    s._replayPrevAlive = fs.a;
     s.group.visible = fs.a;
     if (fs.a) {
       s.x = fs.x; s.z = fs.z; s.dir = fs.d;
@@ -556,6 +661,7 @@ export function applyReplayFrame(frame) {
 export function skipReplay() {
   if (!state.replayActive) return;
   state.replayActive = false;
+  hideReplayPowerups();
   state.goalPauseTimer = 0.01;
   const rb = document.getElementById('replay-badge');
   if (rb) rb.classList.add('hidden');
@@ -584,6 +690,13 @@ export function onGoalScored(scoringTeam) {
     state.replayBuffer = [];
     state.replayCursor = 0;
     state.replayActive = true;
+    const firstFrame = state.replayFrames[0];
+    state.powerups.forEach(p => { p.mesh.visible = false; });
+    replayPrevPowerups = (firstFrame && firstFrame.pus) ? firstFrame.pus : [];
+    state.snakes.forEach(s => {
+      const fs0 = firstFrame && firstFrame.snakes.find(x => x.id === s.id);
+      s._replayPrevAlive = fs0 ? fs0.a : s.alive;
+    });
     state.goalPauseTimer = (state.replayFrames.length / 60) / 0.4 + 0.4;
     const rb = document.getElementById('replay-badge');
     if (rb) rb.classList.remove('hidden');
@@ -597,3 +710,4 @@ hooks.showGoalBanner = showGoalBanner;
 hooks.triggerEmote = triggerEmote;
 hooks.sendLocalEmote = sendLocalEmote;
 hooks.skipReplay = skipReplay;
+hooks.hideReplayPowerups = hideReplayPowerups;

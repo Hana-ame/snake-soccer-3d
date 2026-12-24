@@ -8,7 +8,8 @@ import { state, aiConfig, net, inputState, touchJoy, extraBall, hooks } from './
 import { sfx } from './audio.js';
 import {
   scene, eyeWhiteGeo, eyePupilGeo, foodGeo, particleGeo,
-  eyeWhiteMat, eyePupilMat, poopMat, poopHighlightMat
+  eyeWhiteMat, eyePupilMat, poopMat, poopHighlightMat,
+  contactShadowGeo, contactShadowMat
 } from './scene.js';
 import { computeAI } from './ai.js';
 import { getMyNickname } from './network.js';
@@ -131,11 +132,14 @@ export function spawnPowerup() {
     new THREE.MeshBasicMaterial({ color: spec.color, transparent: true, opacity: 0.8 })
   );
   ring.rotation.x = Math.PI / 2;
-  g.add(core, ring);
+  const shadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  shadow.scale.setScalar(1.05);
+  shadow.position.y = -1.07;
+  g.add(core, ring, shadow);
   g.position.set(px, 1.1, pz);
   scene.add(g);
 
-  state.powerups.push({ x: px, z: pz, r: 1.15, spec, mesh: g, core, age: 0, maxAge: 16 });
+  state.powerups.push({ x: px, z: pz, r: 1.15, spec, mesh: g, core, shadow, age: 0, maxAge: 16 });
 }
 
 // ==================== CONTINUOUS 3D TUBE SNAKE CLASS (4-DIRECTION) ====================
@@ -199,8 +203,10 @@ export class Snake {
     const headDome = new THREE.Mesh(headSphereGeo, this.headMat);
     headDome.scale.set(1.02, SNAKE_BODY_R * 0.84, SNAKE_BODY_R * 1.06);
     headDome.position.set(0.32, 0.01, 0);
-    headDome.castShadow = true;
-    this.headGroup.add(neckJoint, headDome);
+    const headShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+    headShadow.scale.set(1.22, 1, 0.96);
+    headShadow.position.set(0.24, -0.69, 0);
+    this.headGroup.add(neckJoint, headDome, headShadow);
 
     // Eyes nestled smoothly on upper brow
     [-0.32, 0.32].forEach(ez => {
@@ -803,6 +809,7 @@ export function clearEntities() {
   state.particles.forEach(p => scene.remove(p.mesh)); state.particles = [];
   state.severedBlocks.forEach(b => scene.remove(b.mesh)); state.severedBlocks = [];
   state.activeEmotes.forEach(e => e.el.remove()); state.activeEmotes = [];
+  if (hooks.hideReplayPowerups) hooks.hideReplayPowerups();
   extraBall.deactivate();
 }
 

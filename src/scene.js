@@ -175,9 +175,7 @@ export function buildStadium() {
 
   const pitchGeo = new THREE.PlaneGeometry(state.FIELD_W, state.FIELD_H);
   const pitchMat = new THREE.MeshLambertMaterial({
-    map: createPitchTexture(),
-    roughness: 0.82,
-    metalness: 0.05
+    map: createPitchTexture()
   });
   const pitch = new THREE.Mesh(pitchGeo, pitchMat);
   pitch.rotation.x = -Math.PI / 2;
@@ -392,13 +390,26 @@ export const poopHighlightMat = new THREE.MeshLambertMaterial({ color: 0x7c4a21 
 
 
 // ==================== SOCCER BALL ====================
+export const contactShadowGeo = new THREE.CircleGeometry(1, 14);
+contactShadowGeo.rotateX(-Math.PI / 2);
+export const contactShadowMat = new THREE.MeshBasicMaterial({
+  color: 0x020617,
+  transparent: true,
+  opacity: 0.34,
+  depthWrite: false
+});
+
 export const ballGroup = new THREE.Group();
 export const ballMesh = new THREE.Mesh(
   new THREE.SphereGeometry(BALL_BASE_R, 16, 12),
-  new THREE.MeshLambertMaterial({ map: createSoccerBallTexture(), roughness: 0.4, metalness: 0.08 })
+  new THREE.MeshLambertMaterial({ map: createSoccerBallTexture() })
 );
-ballMesh.castShadow = true;
 ballGroup.add(ballMesh);
+
+const ballShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+ballShadow.scale.setScalar(BALL_BASE_R * 1.12);
+ballShadow.position.y = -BALL_BASE_R + 0.03;
+ballGroup.add(ballShadow);
 
 export const ballRing = new THREE.Mesh(
   new THREE.RingGeometry(BALL_BASE_R + 0.15, BALL_BASE_R + 0.45, 32),
@@ -413,10 +424,13 @@ scene.add(ballGroup);
 export const extraBallGroup = new THREE.Group();
 export const extraBallMesh = new THREE.Mesh(
   new THREE.SphereGeometry(BALL_BASE_R, 16, 12),
-  new THREE.MeshLambertMaterial({ map: createSoccerBallTexture(), color: 0xfde047, roughness: 0.25, metalness: 0.2 })
+  new THREE.MeshLambertMaterial({ map: createSoccerBallTexture(), color: 0xfde047 })
 );
-extraBallMesh.castShadow = true;
 extraBallGroup.add(extraBallMesh);
+const extraBallShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+extraBallShadow.scale.setScalar(BALL_BASE_R * 1.12);
+extraBallShadow.position.y = -BALL_BASE_R + 0.03;
+extraBallGroup.add(extraBallShadow);
 export const extraBallRing = new THREE.Mesh(
   new THREE.RingGeometry(BALL_BASE_R + 0.15, BALL_BASE_R + 0.45, 32),
   new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
@@ -516,6 +530,7 @@ extraBall.mesh = extraBallMesh;
 extraBall.ring = extraBallRing;
 
 hooks.onBallReset = () => {
+  ballMesh.visible = true;
   ballGroup.position.set(0, BALL_BASE_R, 0);
   ballGroup.scale.set(1, 1, 1);
   ballRing.material.opacity = 0;
