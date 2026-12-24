@@ -4,9 +4,9 @@
   "version": "1.0.0",
   "identifier": "com.snakesoccer3d.game",
   "build": {
-    "beforeDevCommand": "npm run prepare:web",
-    "beforeBuildCommand": "npm run prepare:web",
-    "frontendDist": "../frontend"
+    "beforeDevCommand": "npm run prepare:tauri",
+    "beforeBuildCommand": "npm run prepare:tauri",
+    "frontendDist": "../dist"
   },
   "app": {
     "windows": [

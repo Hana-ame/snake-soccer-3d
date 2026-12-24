@@ -1,5 +1,5 @@
 node_modules/
-frontend/vendor/
+dist/
 src-tauri/target/
 src-tauri/gen/
 .DS_Store
