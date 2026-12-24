@@ -4,9 +4,19 @@
 
 ## 目录结构（与原 Pages 仓库 100% 一致）
 - `index.html` / `src/` / `styles/`：核心游戏源码（GitHub Pages 直接部署）
+- `manifest.webmanifest` / `sw.js` / `icons/` / `src/pwa.js`：PWA 支持（手机主屏幕安装 + 离线应用外壳）
 - `src-tauri/`：Tauri v2 桌面壳配置与图标
 - `scripts/prepare-tauri-dist.mjs`：编译 `.exe` 时自动把根目录网页打包进临时 `dist/` 并拉取本地离线依赖（不改动根目录源码）
+- `scripts/generate-pwa-icons.py`：重新生成 `icons/` 下的 PWA 图标
 - `.github/workflows/`：同时包含 Pages 部署与 Windows `.exe` 自动发版工作流
+
+## 📲 安装到手机（PWA）
+网页版已支持安装到手机主屏幕，像原生 App 一样全屏运行，并在首次打开后缓存核心资源，断网也能进入游戏（联机对战仍需联网）。
+
+- **安卓（Chrome / Edge 等）**：打开网页版 → 点击主菜单里的「📲 安装到手机」→ 在系统弹窗中确认安装；若未弹出，可在浏览器菜单选择「安装应用 / 添加到主屏幕」。
+- **iPhone / iPad（Safari）**：打开网页版 → 点击底部「分享」按钮 →「添加到主屏幕」→「添加」。
+- **微信 / QQ 等内置浏览器**：先点右上角「···」→「在浏览器中打开」，再按上面的方式安装。
+- **Tauri Windows 桌面版**：本身即为独立应用，主菜单不会显示安装入口。
 
 ## 一键发版 Windows `.exe`
 1. 合并覆盖到你原有的 `snake-soccer-3d` 仓库即可，不影响现有 GitHub Pages。

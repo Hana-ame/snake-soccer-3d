@@ -15,6 +15,7 @@ import {
 } from './physics.js';
 import { broadcastToGuests, broadcastStateToGuest } from './network.js';
 import { initUI, addFeed, updateHUD } from './ui.js';
+import { initPWA } from './pwa.js';
 
 export function startMatch() {
   if (state.controlMode === 'online') {
@@ -395,3 +396,4 @@ hooks.endMatch = endMatch;
 hooks.pumpSimulation = pumpSimulation;
 
 initUI();
+initPWA();

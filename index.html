@@ -4,6 +4,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>蛇球大战 3D · Snake Soccer Mashup</title>
+  <meta name="description" content="四向长蛇 × 纯物理足球：真 3D 球场、道具混战与 PeerJS 好友联机，可安装到手机主屏幕离线游玩。" />
+  <meta name="theme-color" content="#0b1320" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="蛇球大战3D" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <script>
+    // 提前捕获 PWA 安装事件，供 ./src/pwa.js 点击「安装到手机」时弹出系统原生安装框
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      window.__pwaInstallPrompt = e;
+      window.dispatchEvent(new Event('pwa:install-available'));
+    });
+  </script>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -185,6 +202,17 @@
       <div class="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-900/60 border border-white/10 mb-4">
         <button id="tab-home-local" class="py-2 rounded-xl text-xs font-black bg-sky-500 text-slate-950 shadow transition">🎮 单人 / 本地同屏</button>
         <button id="tab-home-online" class="py-2 rounded-xl text-xs font-black text-slate-300 hover:bg-white/10 transition">🌐 好友联机 (PeerJS)</button>
+      </div>
+
+      <!-- Install to Phone (PWA) -->
+      <div id="install-row" class="flex items-center justify-between gap-3 bg-emerald-950/40 px-3.5 py-2.5 rounded-2xl border border-emerald-400/25 mb-4">
+        <div class="flex flex-col min-w-0">
+          <span id="install-row-title" class="text-xs font-black text-emerald-300">📲 安装到手机</span>
+          <span id="install-row-desc" class="text-[11px] text-slate-400 leading-snug">添加到主屏幕，像 App 一样全屏启动，离线也能打开</span>
+        </div>
+        <button id="btn-install-app" class="shrink-0 px-3.5 py-2 rounded-xl text-xs font-black bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 shadow transition">
+          📲 安装到手机
+        </button>
       </div>
 
       <!-- Panel A: Local Play -->
@@ -514,6 +542,18 @@
         <button id="btn-ai-copy-both" class="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-slate-200 transition">同步给两队</button>
         <button id="btn-ai-apply" class="flex-1 py-2.5 rounded-xl text-sm font-black bg-gradient-to-r from-sky-500 to-emerald-500 text-slate-950 hover:brightness-110 transition">保存并应用</button>
       </div>
+    </div>
+  </div>
+
+  <!-- PWA Install Guide Modal (iOS Safari / 微信内置浏览器 / 手动安装指引) -->
+  <div id="install-overlay" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md">
+    <div class="glass max-w-md w-full rounded-3xl p-5 sm:p-6 shadow-2xl border border-white/15 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between gap-3 mb-3">
+        <h2 id="install-modal-title" class="text-lg sm:text-xl font-black text-white">📲 安装到手机</h2>
+        <button id="btn-install-close" title="关闭" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 font-bold transition">✕</button>
+      </div>
+      <div id="install-modal-body" class="text-xs sm:text-sm text-slate-300 leading-relaxed space-y-2.5"></div>
+      <button id="btn-install-gotit" class="mt-4 w-full py-2.5 rounded-xl font-black text-sm bg-gradient-to-r from-sky-500 to-emerald-500 hover:brightness-110 text-slate-950 transition">知道了</button>
     </div>
   </div>
 

@@ -13,6 +13,9 @@ fs.mkdirSync(vendorDir, { recursive: true });
 // Copy root web app (shared with GitHub Pages!) into dist/
 fs.cpSync(path.join(rootDir, 'src'), path.join(distDir, 'src'), { recursive: true });
 fs.cpSync(path.join(rootDir, 'styles'), path.join(distDir, 'styles'), { recursive: true });
+fs.cpSync(path.join(rootDir, 'icons'), path.join(distDir, 'icons'), { recursive: true });
+fs.copyFileSync(path.join(rootDir, 'manifest.webmanifest'), path.join(distDir, 'manifest.webmanifest'));
+fs.copyFileSync(path.join(rootDir, 'sw.js'), path.join(distDir, 'sw.js'));
 
 let html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf-8');
 const FILES = [
