@@ -13,10 +13,20 @@ import {
 import { computeAI } from './ai.js';
 import { getMyNickname } from './network.js';
 
-// ==================== PARTICLES ====================
-export function spawnParticles(x, y, z, color, count = 12, speed = 8) {
-  const mat = new THREE.MeshBasicMaterial({ color });
-  for (let i = 0; i < count; i++) {
+// ==================== PARTICLES (Pooled Materials + Hard Cap) ====================
+const particleMatCache = {};
+export function spawnParticles(x, y, z, color, count = 8, speed = 8) {
+  const cap = Math.min(count, 8);
+  let mat = particleMatCache[color];
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color });
+    particleMatCache[color] = mat;
+  }
+  for (let i = 0; i < cap; i++) {
+    if (state.particles.length >= 28) {
+      const old = state.particles.shift();
+      scene.remove(old.mesh);
+    }
     const m = new THREE.Mesh(particleGeo, mat);
     m.position.set(x, y, z);
     const a = Math.random() * Math.PI * 2;
@@ -27,8 +37,8 @@ export function spawnParticles(x, y, z, color, count = 12, speed = 8) {
       vx: Math.cos(a) * spd,
       vy: 3 + Math.random() * 6,
       vz: Math.sin(a) * spd,
-      life: 0.45 + Math.random() * 0.4,
-      maxLife: 0.85
+      life: 0.38 + Math.random() * 0.3,
+      maxLife: 0.68
     });
   }
 }
@@ -92,11 +102,10 @@ export function spawnFood(x, z, isGolden = false) {
   const fx = x !== undefined ? x : (Math.random() - 0.5) * (state.FIELD_W - 6);
   const fz = z !== undefined ? z : (Math.random() - 0.5) * (state.FIELD_H - 5);
   const color = isGolden ? 0xfacc15 : 0x4ade80;
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     color,
     emissive: color,
-    emissiveIntensity: isGolden ? 0.55 : 0.35,
-    roughness: 0.25
+    emissiveIntensity: isGolden ? 0.55 : 0.35
   });
   const mesh = new THREE.Mesh(foodGeo, mat);
   mesh.position.set(fx, 0.7, fz);
@@ -114,7 +123,7 @@ export function spawnPowerup() {
   const g = new THREE.Group();
   const core = new THREE.Mesh(
     new THREE.IcosahedronGeometry(0.85, 0),
-    new THREE.MeshStandardMaterial({ color: spec.color, emissive: spec.color, emissiveIntensity: 0.55, roughness: 0.2, metalness: 0.3 })
+    new THREE.MeshLambertMaterial({ color: spec.color, emissive: spec.color, emissiveIntensity: 0.55 })
   );
   core.castShadow = true;
   const ring = new THREE.Mesh(
@@ -130,6 +139,9 @@ export function spawnPowerup() {
 }
 
 // ==================== CONTINUOUS 3D TUBE SNAKE CLASS (4-DIRECTION) ====================
+const MAX_TUBE_RINGS = 110;
+const RADIAL_COS = Array.from({ length: RADIAL_SEGS }, (_, j) => Math.cos((j / RADIAL_SEGS) * Math.PI * 2));
+const RADIAL_SIN = Array.from({ length: RADIAL_SEGS }, (_, j) => Math.sin((j / RADIAL_SEGS) * Math.PI * 2));
 
 export class Snake {
   constructor(opts) {
@@ -148,26 +160,37 @@ export class Snake {
     this.cSecondary = new THREE.Color(this.secondaryHex);
     this.cBoost = new THREE.Color(0xfbbf24);
 
-    this.headMat = new THREE.MeshStandardMaterial({ color: this.primaryHex, roughness: 0.35, metalness: 0.12 });
-    this.bodyMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.35,
-      metalness: 0.12
+    this.headMat = new THREE.MeshLambertMaterial({ color: this.primaryHex });
+    this.bodyMat = new THREE.MeshLambertMaterial({
+      vertexColors: true
     });
 
     this.group = new THREE.Group();
     scene.add(this.group);
 
-    // Continuous single-mesh 3D tube body
+    // Continuous single-mesh 3D tube body with pre-allocated reusable VBO buffers (zero per-frame GC/VBO leak!)
     this.bodyGeo = new THREE.BufferGeometry();
+    const maxVerts = MAX_TUBE_RINGS * RADIAL_SEGS + 1;
+    const maxIndices = (MAX_TUBE_RINGS - 1) * RADIAL_SEGS * 6 + RADIAL_SEGS * 3;
+    this._posArr = new Float32Array(maxVerts * 3);
+    this._normArr = new Float32Array(maxVerts * 3);
+    this._colArr = new Float32Array(maxVerts * 3);
+    this._idxArr = new Uint16Array(maxIndices);
+    this._posAttr = new THREE.BufferAttribute(this._posArr, 3);
+    this._normAttr = new THREE.BufferAttribute(this._normArr, 3);
+    this._colAttr = new THREE.BufferAttribute(this._colArr, 3);
+    this._idxAttr = new THREE.BufferAttribute(this._idxArr, 1);
+    this.bodyGeo.setAttribute('position', this._posAttr);
+    this.bodyGeo.setAttribute('normal', this._normAttr);
+    this.bodyGeo.setAttribute('color', this._colAttr);
+    this.bodyGeo.setIndex(this._idxAttr);
     this.bodyMesh = new THREE.Mesh(this.bodyGeo, this.bodyMat);
-    this.bodyMesh.castShadow = true;
-    this.bodyMesh.receiveShadow = true;
+    this.bodyMesh.frustumCulled = false;
     this.group.add(this.bodyMesh);
 
     // Smooth organic sculpted head matching exact tube oval cross-section (radX=0.66, radY=0.528)
     this.headGroup = new THREE.Group();
-    const headSphereGeo = new THREE.SphereGeometry(1, 22, 16);
+    const headSphereGeo = new THREE.SphereGeometry(1, 12, 10);
     // Seamless neck joint sphere at origin so 90° turns never show a crease or gap
     const neckJoint = new THREE.Mesh(headSphereGeo, this.headMat);
     neckJoint.scale.set(SNAKE_BODY_R, SNAKE_BODY_R * 0.80, SNAKE_BODY_R);
@@ -265,7 +288,7 @@ export class Snake {
     this.turnQueue = [];
     this.turnDistAccum = 1.0;
     this.aiTurnCooldown = 0;
-    this.aiThinkTimer = 0;
+    this.aiThinkTimer = Math.random() * 0.08;
     this.cachedAiBoost = false;
     this.vx = 0;
     this.vz = 0;
@@ -333,7 +356,7 @@ export class Snake {
   requestTurn(newDir, immediate = false) {
     if (newDir === null || newDir === undefined) return;
     // Execute immediately on button-down if no pending turn and not a zero-distance duplicate
-    if (immediate && this.turnQueue.length === 0 && this.turnDistAccum >= 0.04) {
+    if (immediate && this.turnQueue.length === 0 && this.turnDistAccum >= 0.01) {
       if (newDir !== this.dir && newDir !== (this.dir + 2) % 4) {
         this.commitTurnNow(newDir);
         return;
@@ -387,7 +410,7 @@ export class Snake {
     if (raw.length === 2) {
       const a = raw[0], b = raw[1];
       const len = Math.hypot(b.x - a.x, b.z - a.z);
-      const steps = Math.max(2, Math.ceil(len / 0.55));
+      const steps = Math.max(2, Math.ceil(len / 0.95));
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
         spine.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
@@ -414,7 +437,7 @@ export class Snake {
           // Subdivide straight section into pIn
           const last = spine[spine.length - 1];
           const segD = Math.hypot(pIn.x - last.x, pIn.z - last.z);
-          const sub = Math.max(1, Math.ceil(segD / 0.65));
+          const sub = Math.max(1, Math.ceil(segD / 0.95));
           for (let s = 1; s <= sub; s++) {
             const t = s / sub;
             spine.push({ x: last.x + (pIn.x - last.x) * t, z: last.z + (pIn.z - last.z) * t });
@@ -435,7 +458,7 @@ export class Snake {
       const lastRaw = raw[raw.length - 1];
       const lastSpine = spine[spine.length - 1];
       const tailD = Math.hypot(lastRaw.x - lastSpine.x, lastRaw.z - lastSpine.z);
-      const tailSub = Math.max(1, Math.ceil(tailD / 0.65));
+      const tailSub = Math.max(1, Math.ceil(tailD / 0.95));
       for (let s = 1; s <= tailSub; s++) {
         const t = s / tailSub;
         spine.push({ x: lastSpine.x + (lastRaw.x - lastSpine.x) * t, z: lastSpine.z + (lastRaw.z - lastSpine.z) * t });
@@ -449,14 +472,15 @@ export class Snake {
     }
     const totalArc = Math.max(0.01, arc[arc.length - 1]);
 
-    // 2. Sweep continuous cross-section rings along spine + tail tip cap
-    const numRings = spine.length;
-    const vertCount = numRings * RADIAL_SEGS + 1; // +1 for tail tip vertex
-    const positions = new Float32Array(vertCount * 3);
-    const colors = new Float32Array(vertCount * 3);
-    const indices = [];
+    // 2. Sweep continuous cross-section rings IN-PLACE into pre-allocated VBOs (zero allocation, zero GC!)
+    const numRings = Math.min(spine.length, MAX_TUBE_RINGS);
+    const positions = this._posArr;
+    const normals = this._normArr;
+    const colors = this._colArr;
+    const indices = this._idxArr;
 
-    const cTmp = new THREE.Color();
+    if (!this._cTmp) this._cTmp = new THREE.Color();
+    const cTmp = this._cTmp;
 
     for (let i = 0; i < numRings; i++) {
       const p = spine[i];
@@ -473,18 +497,15 @@ export class Snake {
       }
       const tLen = Math.hypot(tx, tz) || 1;
       tx /= tLen; tz /= tLen;
-      // Right vector in XZ plane
       const rx = -tz;
       const rz = tx;
 
       const frac = arc[i] / totalArc;
-      // Slight taper along the last 28% of the tail
       const taper = frac > 0.72 ? 1 - ((frac - 0.72) / 0.28) * 0.58 : 1.0;
       const radX = SNAKE_BODY_R * taper;
       const radY = SNAKE_BODY_R * 0.80 * taper;
       const centerY = radY + 0.04;
 
-      // Continuous stripe coloration along the tube
       if (this.boosting) {
         const pulse = 0.5 + 0.5 * Math.sin(arc[i] * 2.4);
         cTmp.copy(this.cBoost).lerp(this.cPrimary, pulse * 0.35);
@@ -494,17 +515,16 @@ export class Snake {
       }
 
       for (let j = 0; j < RADIAL_SEGS; j++) {
-        const theta = (j / RADIAL_SEGS) * Math.PI * 2;
-        const cosT = Math.cos(theta);
-        const sinT = Math.sin(theta);
-        const vx = p.x + rx * cosT * radX;
-        const vy = Math.max(0.03, centerY + sinT * radY);
-        const vz = p.z + rz * cosT * radX;
-
+        const cosT = RADIAL_COS[j];
+        const sinT = RADIAL_SIN[j];
         const idx = (i * RADIAL_SEGS + j) * 3;
-        positions[idx] = vx;
-        positions[idx + 1] = vy;
-        positions[idx + 2] = vz;
+        positions[idx] = p.x + rx * cosT * radX;
+        positions[idx + 1] = Math.max(0.03, centerY + sinT * radY);
+        positions[idx + 2] = p.z + rz * cosT * radX;
+
+        normals[idx] = rx * cosT;
+        normals[idx + 1] = sinT;
+        normals[idx + 2] = rz * cosT;
 
         colors[idx] = cTmp.r;
         colors[idx + 1] = cTmp.g;
@@ -518,34 +538,41 @@ export class Snake {
     positions[tipIdx * 3] = tailP.x;
     positions[tipIdx * 3 + 1] = 0.26;
     positions[tipIdx * 3 + 2] = tailP.z;
+    normals[tipIdx * 3] = 0;
+    normals[tipIdx * 3 + 1] = 1;
+    normals[tipIdx * 3 + 2] = 0;
     colors[tipIdx * 3] = this.cSecondary.r;
     colors[tipIdx * 3 + 1] = this.cSecondary.g;
     colors[tipIdx * 3 + 2] = this.cSecondary.b;
 
-    // Connect consecutive rings
+    let ptr = 0;
     for (let i = 0; i < numRings - 1; i++) {
       const rowA = i * RADIAL_SEGS;
       const rowB = (i + 1) * RADIAL_SEGS;
       for (let j = 0; j < RADIAL_SEGS; j++) {
         const jNext = (j + 1) % RADIAL_SEGS;
-        indices.push(rowA + j, rowB + j, rowB + jNext);
-        indices.push(rowA + j, rowB + jNext, rowA + jNext);
+        indices[ptr++] = rowA + j;
+        indices[ptr++] = rowB + j;
+        indices[ptr++] = rowB + jNext;
+        indices[ptr++] = rowA + j;
+        indices[ptr++] = rowB + jNext;
+        indices[ptr++] = rowA + jNext;
       }
     }
 
-    // Cap the tail end
     const lastRow = (numRings - 1) * RADIAL_SEGS;
     for (let j = 0; j < RADIAL_SEGS; j++) {
       const jNext = (j + 1) % RADIAL_SEGS;
-      indices.push(lastRow + j, tipIdx, lastRow + jNext);
+      indices[ptr++] = lastRow + j;
+      indices[ptr++] = tipIdx;
+      indices[ptr++] = lastRow + jNext;
     }
 
-    this.bodyGeo.deleteAttribute('normal');
-    this.bodyGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    this.bodyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    this.bodyGeo.setIndex(indices);
-    this.bodyGeo.computeVertexNormals();
-    this.bodyGeo.computeBoundingSphere();
+    this._posAttr.needsUpdate = true;
+    this._normAttr.needsUpdate = true;
+    this._colAttr.needsUpdate = true;
+    this._idxAttr.needsUpdate = true;
+    this.bodyGeo.setDrawRange(0, ptr);
 
     // Update head transform (exact same centerY as tube ring i=0 for seamless join)
     const headCenterY = SNAKE_BODY_R * 0.80 + 0.04;
@@ -574,11 +601,10 @@ export class Snake {
         const t = (nextDrop - acc) / segLen;
         const bx = a.x + (b.x - a.x) * t;
         const bz = a.z + (b.z - a.z) * t;
-        const blkMat = new THREE.MeshStandardMaterial({
+        const blkMat = new THREE.MeshLambertMaterial({
           color: this.primaryHex,
           emissive: this.primaryHex,
-          emissiveIntensity: 0.25,
-          roughness: 0.55
+          emissiveIntensity: 0.25
         });
         const mesh = new THREE.Mesh(blkGeo, blkMat);
         mesh.position.set(bx, 0.50, bz);
@@ -670,9 +696,9 @@ export class Snake {
     } else if (this.controller !== 'ai') {
       wantsBoost = !!(net.guestConns[this.controller] && net.guestConns[this.controller].boost);
     } else {
-      // Throttle AI thinking to ~30Hz so 240Hz physics stays ultra-fast with zero frame drops
+      // Throttle AI thinking to ~30Hz so 60Hz physics stays ultra-fast with zero frame drops
       if (this.aiThinkTimer <= 0) {
-        this.aiThinkTimer = 0.033;
+        this.aiThinkTimer = 0.083;
         const ai = computeAI(this);
         const cfg = aiConfig[this.team];
         const baseCd = cfg.iq === 1 ? 0.28 : cfg.iq === 2 ? 0.16 : cfg.iq === 3 ? 0.09 : 0.045;
@@ -687,7 +713,7 @@ export class Snake {
     }
 
     // Commit queued 90° turn immediately (0.04u guard only prevents zero-length degenerate corners on rapid double-taps)
-    const minTurnDist = this.controller === 'ai' ? 0.25 : 0.04;
+    const minTurnDist = this.controller === 'ai' ? 0.25 : 0.01;
     if (this.turnQueue.length > 0 && this.turnDistAccum >= minTurnDist) {
       const nextDir = this.turnQueue.shift();
       if (nextDir !== this.dir && nextDir !== (this.dir + 2) % 4) {

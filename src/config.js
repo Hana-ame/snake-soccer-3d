@@ -31,7 +31,7 @@ export const SNAKE_BASE_SPEED = 12.6;
 export const SNAKE_BOOST_SPEED = 20.4;
 export const SNAKE_HEAD_R = 0.86;
 export const SNAKE_BODY_R = 0.66;
-export const RADIAL_SEGS = 10;
+export const RADIAL_SEGS = 8;
 
 export const START_BODY_LEN = 2.0;
 export const MIN_BOOST_LEN = 4.0;
@@ -48,8 +48,8 @@ export const NET_RESTITUTION = 0.30;
 
 export const MATCH_DURATION = 120;
 
-// 内部高频固定步长引擎（240Hz）
-export const SIM_HZ = 240;
+// 60Hz 固定步长物理引擎
+export const SIM_HZ = 60;
 export const FIXED_DT = 1 / SIM_HZ;
 
 export const POWERUP_TYPES = [

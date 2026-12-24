@@ -50,6 +50,9 @@
         <button id="btn-ai-hud" title="自定义AI战术" class="glass hover:bg-white/15 active:scale-95 transition px-2.5 py-1.5 rounded-xl text-xs font-semibold text-amber-300">
           🤖 AI
         </button>
+        <button id="btn-touch-toggle" title="开关触屏摇杆/滑屏" class="glass hover:bg-white/15 active:scale-95 transition px-2.5 py-1.5 rounded-xl text-xs font-semibold text-sky-300">
+          📱 触屏
+        </button>
         <button id="btn-cam" title="切换视角" class="glass hover:bg-white/15 active:scale-95 transition px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-200">
           🎥 全场
         </button>
@@ -114,19 +117,28 @@
     <span class="border-l border-white/15 pl-3 text-amber-300 font-semibold">⚽ 蛇越长踢球越猛 · 球碾蛇身即死</span>
   </div>
 
-  <!-- Touch Controls (Mobile) -->
-  <div id="touch-controls" class="fixed bottom-4 left-4 right-4 z-20 flex items-end justify-between pointer-events-none md:hidden">
-    <div id="joystick-zone" class="pointer-events-auto">
-      <span class="pad-arrow" style="top:8px;left:50%;transform:translateX(-50%)">▲</span>
-      <span class="pad-arrow" style="bottom:8px;left:50%;transform:translateX(-50%)">▼</span>
-      <span class="pad-arrow" style="left:10px;top:50%;transform:translateY(-50%)">◀</span>
-      <span class="pad-arrow" style="right:10px;top:50%;transform:translateY(-50%)">▶</span>
-      <div id="joystick-knob"></div>
+  <!-- Touch Controls (Mobile Portrait & Landscape + Full-Screen Swipe) -->
+  <div id="touch-controls" class="fixed bottom-4 left-4 right-4 z-20 flex items-end justify-between pointer-events-none hidden">
+    <div class="flex flex-col items-center gap-1.5">
+      <div id="joystick-zone" class="pointer-events-auto">
+        <span class="pad-arrow" style="top:8px;left:50%;transform:translateX(-50%)">▲</span>
+        <span class="pad-arrow" style="bottom:8px;left:50%;transform:translateX(-50%)">▼</span>
+        <span class="pad-arrow" style="left:10px;top:50%;transform:translateY(-50%)">◀</span>
+        <span class="pad-arrow" style="right:10px;top:50%;transform:translateY(-50%)">▶</span>
+        <div id="joystick-knob"></div>
+      </div>
+      <span class="text-[10px] text-slate-300/80 bg-slate-900/70 px-2 py-0.5 rounded-full">摇杆 或 任意滑屏转向</span>
     </div>
-    <button id="btn-touch-boost" class="pointer-events-auto w-24 h-24 rounded-full glass border-2 border-amber-400/60 bg-amber-500/25 active:bg-amber-500/50 active:scale-95 transition flex flex-col items-center justify-center shadow-xl">
-      <span class="text-2xl">🚀💩</span>
-      <span class="text-xs font-bold text-amber-200 mt-0.5">加速拉屎</span>
-    </button>
+    <div class="flex items-end gap-2.5 pointer-events-auto">
+      <button id="btn-touch-sever" class="w-16 h-16 rounded-full glass border-2 border-cyan-400/60 bg-cyan-500/25 active:bg-cyan-500/50 active:scale-95 transition flex flex-col items-center justify-center shadow-xl">
+        <span class="text-lg">✂️</span>
+        <span class="text-[10px] font-bold text-cyan-200">断尾</span>
+      </button>
+      <button id="btn-touch-boost" class="w-20 h-20 sm:w-24 sm:h-24 rounded-full glass border-2 border-amber-400/60 bg-amber-500/25 active:bg-amber-500/50 active:scale-95 transition flex flex-col items-center justify-center shadow-xl">
+        <span class="text-2xl">🚀💩</span>
+        <span class="text-[11px] font-bold text-amber-200 mt-0.5">加速拉屎</span>
+      </button>
+    </div>
   </div>
 
   <!-- Start / Menu Overlay -->

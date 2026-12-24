@@ -1,11 +1,11 @@
 // ==================== HUD、菜单交互、AI 编辑器与键鼠/触屏输入 ====================
 import {
-  SNAKE_BASE_SPEED, MIN_BOOST_LEN, AI_PRESETS, IQ_LABELS,
+  DIRS, SNAKE_BASE_SPEED, MIN_BOOST_LEN, AI_PRESETS, IQ_LABELS,
   DEFAULT_CUSTOM_AI_CODE, EMOTE_LIST
 } from './config.js';
 import { state, aiConfig, net, defaultNick, keys, inputState, touchJoy, hooks } from './state.js';
 import { sfx } from './audio.js';
-import { camera, renderer, setFieldSize, setFieldTheme } from './scene.js';
+import { isTouchDevice, camera, renderer, setFieldSize, setFieldTheme } from './scene.js';
 import { compileCustomAI } from './ai.js';
 import {
   sendToHost, broadcastToGuests, broadcastLobbyState, openLobbyScreen,
@@ -75,7 +75,11 @@ export function updateHUD() {
   if (state.freezeTeamTimer.red > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 红队冰冻 ${state.freezeTeamTimer.red.toFixed(1)}s</span>`);
   if (state.freezeTeamTimer.blue > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 蓝队冰冻 ${state.freezeTeamTimer.blue.toFixed(1)}s</span>`);
 
-  bar.innerHTML = pills.join('');
+  const html = pills.join('');
+  if (bar._lastHtml !== html) {
+    bar._lastHtml = html;
+    bar.innerHTML = html;
+  }
 }
 
 
@@ -446,7 +450,7 @@ window.addEventListener('keydown', e => {
     }
   }
 
-  // Immediate crisp turn & Shift Tail-Sever on fresh keydown (ignore key-repeat)
+  // Immediate crisp turn & Shift Tail-Sever on fresh keydown (zero pump delay, with guest prediction)
   if (state.gameState === 'playing' && !e.repeat) {
     if (state.controlMode === 'online' && net.role === 'guest') {
       let gDir = null;
@@ -454,20 +458,16 @@ window.addEventListener('keydown', e => {
       else if (e.code === 'KeyS' || e.code === 'ArrowDown') gDir = 1;
       else if (e.code === 'KeyA' || e.code === 'ArrowLeft') gDir = 2;
       else if (e.code === 'KeyW' || e.code === 'ArrowUp') gDir = 3;
-      if (gDir !== null) sendToHost({ t: 'turn', dir: gDir });
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') sendToHost({ t: 'sever' });
+      if (gDir !== null) triggerLocalTurn(gDir);
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') triggerLocalSever();
     } else {
-      hooks.pumpSimulation();
-      const myCtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
-      const p1 = state.snakes.find(s => s.controller === myCtrlId);
       const allowArrowsP1 = (state.controlMode === '1p' || (state.controlMode === 'online' && net.role === 'host'));
-      if (p1 && p1.alive) {
-        if (e.code === 'KeyD' || (allowArrowsP1 && e.code === 'ArrowRight')) p1.requestTurn(0, true);
-        else if (e.code === 'KeyS' || (allowArrowsP1 && e.code === 'ArrowDown')) p1.requestTurn(1, true);
-        else if (e.code === 'KeyA' || (allowArrowsP1 && e.code === 'ArrowLeft')) p1.requestTurn(2, true);
-        else if (e.code === 'KeyW' || (allowArrowsP1 && e.code === 'ArrowUp')) p1.requestTurn(3, true);
-        else if (e.code === 'ShiftLeft' || (allowArrowsP1 && e.code === 'ShiftRight')) p1.severTail();
-      }
+      if (e.code === 'KeyD' || (allowArrowsP1 && e.code === 'ArrowRight')) triggerLocalTurn(0);
+      else if (e.code === 'KeyS' || (allowArrowsP1 && e.code === 'ArrowDown')) triggerLocalTurn(1);
+      else if (e.code === 'KeyA' || (allowArrowsP1 && e.code === 'ArrowLeft')) triggerLocalTurn(2);
+      else if (e.code === 'KeyW' || (allowArrowsP1 && e.code === 'ArrowUp')) triggerLocalTurn(3);
+      else if (e.code === 'ShiftLeft' || (allowArrowsP1 && e.code === 'ShiftRight')) triggerLocalSever();
+
       if (state.controlMode === '2p') {
         const p2 = state.snakes.find(s => s.controller === 'p2');
         if (p2 && p2.alive) {
@@ -507,7 +507,53 @@ function updateBoostKeys() {
 
 
 
-// 4-way snapped Touch Joystick
+function triggerLocalTurn(nd) {
+  if (nd === null || nd === undefined || state.gameState !== 'playing') return;
+  if (state.controlMode === 'online' && net.role === 'guest') {
+    sendToHost({ t: 'turn', dir: nd });
+    const me = state.snakes.find(s => s.controller === net.myId);
+    if (me && me.alive && nd !== me.dir && nd !== (me.dir + 2) % 4) {
+      me.dir = nd;
+      me.visualAngle = DIRS[nd].angle;
+      me.headGroup.rotation.y = -me.visualAngle;
+    }
+    return;
+  }
+  const myCtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
+  const p1 = state.snakes.find(s => s.controller === myCtrlId);
+  if (p1 && p1.alive) p1.requestTurn(nd, true);
+}
+
+function triggerLocalSever() {
+  if (state.gameState !== 'playing') return;
+  if (state.controlMode === 'online' && net.role === 'guest') {
+    sendToHost({ t: 'sever' });
+    return;
+  }
+  const myCtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
+  const p1 = state.snakes.find(s => s.controller === myCtrlId);
+  if (p1 && p1.alive) p1.severTail();
+}
+
+// Show touch controls automatically on touch/mobile devices (portrait AND landscape!), plus manual HUD toggle
+const touchControlsEl = document.getElementById('touch-controls');
+let touchControlsVisible = isTouchDevice;
+function syncTouchControlsVisibility() {
+  if (!touchControlsEl) return;
+  touchControlsEl.classList.toggle('hidden', !touchControlsVisible);
+  const btn = document.getElementById('btn-touch-toggle');
+  if (btn) btn.classList.toggle('border-sky-400/70', touchControlsVisible);
+}
+syncTouchControlsVisibility();
+const btnTouchToggle = document.getElementById('btn-touch-toggle');
+if (btnTouchToggle) {
+  btnTouchToggle.addEventListener('click', () => {
+    touchControlsVisible = !touchControlsVisible;
+    syncTouchControlsVisibility();
+  });
+}
+
+// 4-way snapped Touch Joystick (instant turn on direction change, low 18% deadzone)
 const joyZone = document.getElementById('joystick-zone');
 const joyKnob = document.getElementById('joystick-knob');
 let joyTouchId = null;
@@ -526,13 +572,11 @@ function handleJoyMove(clientX, clientY) {
   }
   joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dz}px))`;
 
-  if (d > maxR * 0.25) {
+  if (d > maxR * 0.18) {
     const nd = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 2) : (dz > 0 ? 1 : 3);
     if (nd !== touchJoy.dir) {
       touchJoy.dir = nd;
-      if (state.controlMode === 'online' && net.role === 'guest' && state.gameState === 'playing') {
-        sendToHost({ t: 'turn', dir: nd });
-      }
+      triggerLocalTurn(nd);
     }
   } else {
     touchJoy.dir = null;
@@ -581,6 +625,62 @@ const endTouchBoost = () => {
 };
 btnTouchBoost.addEventListener('touchend', endTouchBoost);
 btnTouchBoost.addEventListener('touchcancel', endTouchBoost);
+
+const btnTouchSever = document.getElementById('btn-touch-sever');
+if (btnTouchSever) {
+  btnTouchSever.addEventListener('touchstart', e => {
+    sfx.init();
+    e.preventDefault();
+    triggerLocalSever();
+  }, { passive: false });
+  btnTouchSever.addEventListener('click', () => {
+    sfx.init();
+    triggerLocalSever();
+  });
+}
+
+// Full-Screen Swipe Gesture Steering on Canvas (fluid multi-turn without lifting finger!)
+const swipeCanvas = document.getElementById('canvas-container');
+let swipeTouchId = null;
+let swipeAnchorX = 0;
+let swipeAnchorY = 0;
+const SWIPE_THRESHOLD = 20;
+
+if (swipeCanvas) {
+  swipeCanvas.addEventListener('touchstart', e => {
+    if (state.gameState !== 'playing') return;
+    sfx.init();
+    if (swipeTouchId !== null) return;
+    const t = e.changedTouches[0];
+    if (!t || t.identifier === joyTouchId) return;
+    swipeTouchId = t.identifier;
+    swipeAnchorX = t.clientX;
+    swipeAnchorY = t.clientY;
+  }, { passive: true });
+
+  swipeCanvas.addEventListener('touchmove', e => {
+    if (swipeTouchId === null || state.gameState !== 'playing') return;
+    for (const t of e.changedTouches) {
+      if (t.identifier !== swipeTouchId) continue;
+      const dx = t.clientX - swipeAnchorX;
+      const dy = t.clientY - swipeAnchorY;
+      if (Math.hypot(dx, dy) >= SWIPE_THRESHOLD) {
+        const nd = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
+        triggerLocalTurn(nd);
+        swipeAnchorX = t.clientX;
+        swipeAnchorY = t.clientY;
+      }
+    }
+  }, { passive: true });
+
+  const endSwipe = e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === swipeTouchId) swipeTouchId = null;
+    }
+  };
+  swipeCanvas.addEventListener('touchend', endSwipe);
+  swipeCanvas.addEventListener('touchcancel', endSwipe);
+}
 
 
 hooks.addFeed = addFeed;

@@ -65,7 +65,7 @@ export const state = {
   foodSpawnTimer: 0,
   powerupSpawnTimer: 4,
 
-  // 240Hz 模拟循环状态
+  // 60Hz 模拟循环状态
   simLastTime: 0,
   simAccumulator: 0,
   simIntervalId: null,

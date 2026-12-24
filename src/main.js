@@ -1,4 +1,4 @@
-// ==================== 主入口：比赛流程与 240Hz 解耦模拟/渲染循环 ====================
+// ==================== 主入口：比赛流程与 60Hz 固定步长模拟/渲染循环 ====================
 import {
   FIELD_PRESETS, DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT
 } from './config.js';
@@ -117,7 +117,7 @@ export function endMatch() {
 }
 
 
-// ==================== HIGH-FREQUENCY 240Hz INTERNAL SIMULATION + RENDER LOOP ====================
+// ==================== 60Hz FIXED-TIMESTEP INTERNAL SIMULATION + RENDER LOOP ====================
 
 export function stepSimulation(fixedDt) {
   if (state.gameState === 'playing') {
@@ -246,12 +246,12 @@ export function pumpSimulation() {
   state.simAccumulator += elapsedSec;
 
   let steps = 0;
-  while (state.simAccumulator >= FIXED_DT && steps < 16) {
+  while (state.simAccumulator >= FIXED_DT && steps < 4) {
     state.simAccumulator -= FIXED_DT;
     stepSimulation(FIXED_DT);
     steps++;
   }
-  if (steps >= 16) state.simAccumulator = 0;
+  if (steps >= 4) state.simAccumulator = 0;
 }
 
 let lastTime = performance.now();
@@ -263,7 +263,7 @@ export function animate(now) {
   lastTime = now;
   const elapsed = now / 1000;
 
-  // Drain any remaining 240Hz simulation ticks right before rendering
+  // Drain any remaining 60Hz simulation ticks right before rendering
   pumpSimulation();
 
   if (state.gameState === 'playing' && state.controlMode === 'online' && net.role === 'guest') {
@@ -295,7 +295,7 @@ export function animate(now) {
       state.powerups[i].mesh.position.y = 1.15 + Math.sin(elapsed * 4 + i) * 0.25;
     }
   } else if (state.gameState === 'playing') {
-    // Rebuild 3D tube meshes once per rendered frame (completely decoupled from 240Hz physics)
+    // Rebuild 3D tube meshes once per rendered frame (decoupled from 60Hz physics)
     state.snakes.forEach(s => { if (s.alive) s.rebuildContinuousBody(); });
 
     for (const f of state.foods) {
@@ -370,7 +370,6 @@ window.onload = () => {
   if (state.simIntervalId) clearInterval(state.simIntervalId);
   state.simLastTime = performance.now();
   state.simAccumulator = 0;
-  state.simIntervalId = setInterval(pumpSimulation, 4);
   lastTime = performance.now();
   animate(lastTime);
 };

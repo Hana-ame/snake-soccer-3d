@@ -137,37 +137,19 @@ export const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window
 camera.position.set(0, 52, 38);
 camera.lookAt(0, 0, 1);
 
-export const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+export const isTouchDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window) || ((navigator.maxTouchPoints || 0) > 0);
+export const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.0 : 1.25));
+renderer.shadowMap.enabled = false;
 container.appendChild(renderer.domElement);
 
-const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x14532d, 0.72);
+const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x14532d, 0.88);
 scene.add(hemiLight);
 
-export const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+export const dirLight = new THREE.DirectionalLight(0xffffff, 0.92);
 dirLight.position.set(16, 42, 22);
-dirLight.castShadow = true;
-dirLight.shadow.mapSize.width = 1024;
-dirLight.shadow.mapSize.height = 1024;
-dirLight.shadow.camera.near = 10;
-dirLight.shadow.camera.far = 160;
-const dCam = Math.max(state.FIELD_W, state.FIELD_H) * 0.65;
-dirLight.shadow.camera.left = -dCam;
-dirLight.shadow.camera.right = dCam;
-dirLight.shadow.camera.top = dCam;
-dirLight.shadow.camera.bottom = -dCam;
-dirLight.shadow.bias = -0.0005;
 scene.add(dirLight);
-
-export const blueLight = new THREE.PointLight(0x38bdf8, 0.65, state.FIELD_W * 0.85);
-blueLight.position.set(-state.HALF_W - 4, 10, 0);
-scene.add(blueLight);
-export const redLight = new THREE.PointLight(0xf43f5e, 0.65, state.FIELD_W * 0.85);
-redLight.position.set(state.HALF_W + 4, 10, 0);
-scene.add(redLight);
 
 // ==================== BUILD STADIUM ====================
 export const stadiumGroup = new THREE.Group();
@@ -185,14 +167,14 @@ export function buildStadium() {
   }
 
   const apronGeo = new THREE.BoxGeometry(state.FIELD_W + 22, 1.2, state.FIELD_H + 18);
-  const apronMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
+  const apronMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
   const apron = new THREE.Mesh(apronGeo, apronMat);
   apron.position.y = -0.65;
   apron.receiveShadow = true;
   stadiumGroup.add(apron);
 
   const pitchGeo = new THREE.PlaneGeometry(state.FIELD_W, state.FIELD_H);
-  const pitchMat = new THREE.MeshStandardMaterial({
+  const pitchMat = new THREE.MeshLambertMaterial({
     map: createPitchTexture(),
     roughness: 0.82,
     metalness: 0.05
@@ -202,7 +184,7 @@ export function buildStadium() {
   pitch.receiveShadow = true;
   stadiumGroup.add(pitch);
 
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.25 });
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
   const wallH = 1.6;
   const wallT = 0.8;
 
@@ -213,7 +195,7 @@ export function buildStadium() {
     m.receiveShadow = true;
     stadiumGroup.add(m);
 
-    const sMat = new THREE.MeshStandardMaterial({ color: stripColor, emissive: stripColor, emissiveIntensity: 0.45 });
+    const sMat = new THREE.MeshLambertMaterial({ color: stripColor, emissive: stripColor, emissiveIntensity: 0.45 });
     const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, depth * 0.7), sMat);
     strip.position.set(x, wallH + 0.08, z);
     stadiumGroup.add(strip);
@@ -232,7 +214,7 @@ export function buildStadium() {
     const sign = side === 'blue' ? -1 : 1;
     const gx = sign * state.HALF_W;
     const color = side === 'blue' ? 0x38bdf8 : 0xf43f5e;
-    const postMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.3 });
+    const postMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
     const goalH = 4.0;
 
     [-state.GOAL_HALF_H, state.GOAL_HALF_H].forEach(zPos => {
@@ -249,12 +231,11 @@ export function buildStadium() {
     stadiumGroup.add(bar);
 
     const netGeo = new THREE.BoxGeometry(GOAL_DEPTH, goalH, state.GOAL_HALF_H * 2);
-    const netMat = new THREE.MeshStandardMaterial({
+    const netMat = new THREE.MeshLambertMaterial({
       color: color,
       transparent: true,
       opacity: 0.22,
-      side: THREE.DoubleSide,
-      roughness: 0.8
+      side: THREE.DoubleSide
     });
     const net = new THREE.Mesh(netGeo, netMat);
     net.position.set(gx + sign * (GOAL_DEPTH / 2), goalH / 2, 0);
@@ -269,7 +250,7 @@ export function buildStadium() {
 
     const gFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(GOAL_DEPTH, state.GOAL_HALF_H * 2),
-      new THREE.MeshStandardMaterial({ color: color, emissive: color, emissiveIntensity: 0.25, roughness: 0.9 })
+      new THREE.MeshLambertMaterial({ color: color, emissive: color, emissiveIntensity: 0.25 })
     );
     gFloor.rotation.x = -Math.PI / 2;
     gFloor.position.set(gx + sign * (GOAL_DEPTH / 2), 0.02, 0);
@@ -279,7 +260,7 @@ export function buildStadium() {
   addGoal('blue');
   addGoal('red');
 
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 });
+  const poleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
   [
     [-state.HALF_W - 3.5, -state.HALF_H - 3.5],
@@ -308,7 +289,7 @@ export function buildStadium() {
       const bGroup = new THREE.Group();
       const cyl = new THREE.Mesh(
         new THREE.CylinderGeometry(1.55, 1.72, 2.2, 20),
-        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.65, roughness: 0.25, metalness: 0.4 })
+        new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.65 })
       );
       cyl.position.y = 1.1;
       cyl.castShadow = true;
@@ -390,17 +371,7 @@ export function setFieldSize(sizeKey) {
   state.foodInitCount = p.foodInit;
   state.foodMaxCount = p.foodMax;
 
-  const shadowBound = Math.max(state.FIELD_W, state.FIELD_H) * 0.65;
-  dirLight.shadow.camera.left = -shadowBound;
-  dirLight.shadow.camera.right = shadowBound;
-  dirLight.shadow.camera.top = shadowBound;
-  dirLight.shadow.camera.bottom = -shadowBound;
-  dirLight.shadow.camera.updateProjectionMatrix();
-
-  blueLight.position.set(-state.HALF_W - 4, 10, 0);
-  blueLight.distance = state.FIELD_W * 0.85;
-  redLight.position.set(state.HALF_W + 4, 10, 0);
-  redLight.distance = state.FIELD_W * 0.85;
+  // Lighting stays static & shadow-free for locked 60fps across all devices
 
   buildStadium();
   updateFieldSizeButtons();
@@ -416,15 +387,15 @@ export const particleGeo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
 
 export const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 export const eyePupilMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
-export const poopMat = new THREE.MeshStandardMaterial({ color: 0x6b3e1b, roughness: 0.72, metalness: 0.05 });
-export const poopHighlightMat = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.65 });
+export const poopMat = new THREE.MeshLambertMaterial({ color: 0x6b3e1b });
+export const poopHighlightMat = new THREE.MeshLambertMaterial({ color: 0x7c4a21 });
 
 
 // ==================== SOCCER BALL ====================
 export const ballGroup = new THREE.Group();
 export const ballMesh = new THREE.Mesh(
-  new THREE.SphereGeometry(BALL_BASE_R, 24, 24),
-  new THREE.MeshStandardMaterial({ map: createSoccerBallTexture(), roughness: 0.4, metalness: 0.08 })
+  new THREE.SphereGeometry(BALL_BASE_R, 16, 12),
+  new THREE.MeshLambertMaterial({ map: createSoccerBallTexture(), roughness: 0.4, metalness: 0.08 })
 );
 ballMesh.castShadow = true;
 ballGroup.add(ballMesh);
@@ -441,8 +412,8 @@ scene.add(ballGroup);
 
 export const extraBallGroup = new THREE.Group();
 export const extraBallMesh = new THREE.Mesh(
-  new THREE.SphereGeometry(BALL_BASE_R, 24, 24),
-  new THREE.MeshStandardMaterial({ map: createSoccerBallTexture(), color: 0xfde047, roughness: 0.25, metalness: 0.2 })
+  new THREE.SphereGeometry(BALL_BASE_R, 16, 12),
+  new THREE.MeshLambertMaterial({ map: createSoccerBallTexture(), color: 0xfde047, roughness: 0.25, metalness: 0.2 })
 );
 extraBallMesh.castShadow = true;
 extraBallGroup.add(extraBallMesh);

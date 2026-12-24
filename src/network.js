@@ -531,7 +531,7 @@ export function applyGuestSnapshot(st) {
       const g = new THREE.Group();
       const core = new THREE.Mesh(
         new THREE.IcosahedronGeometry(0.85, 0),
-        new THREE.MeshStandardMaterial({ color: spec.color, emissive: spec.color, emissiveIntensity: 0.55, roughness: 0.2, metalness: 0.3 })
+        new THREE.MeshLambertMaterial({ color: spec.color, emissive: spec.color, emissiveIntensity: 0.55 })
       );
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(1.18, 0.08, 8, 24),
