@@ -184,6 +184,55 @@ export function stepBallPhysics(dt, checkGoal) {
   if (extraBall.active) {
     stepSingleBall(extraBall, dt, checkGoal);
   }
+  // Elastic ball-vs-ball collision during Double Ball!
+  if (extraBall.active) {
+    let dx = extraBall.x - ball.x;
+    let dz = extraBall.z - ball.z;
+    let dist = Math.hypot(dx, dz);
+    const minDist = ball.r + extraBall.r;
+    if (dist < minDist) {
+      if (dist < 0.0001) { dx = 1; dz = 0; dist = 1; }
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const m1 = ball.r * ball.r;
+      const m2 = extraBall.r * extraBall.r;
+      const inv1 = 1 / m1;
+      const inv2 = 1 / m2;
+      const invSum = inv1 + inv2;
+      const overlap = minDist - dist;
+      ball.x -= nx * overlap * (inv1 / invSum);
+      ball.z -= nz * overlap * (inv1 / invSum);
+      extraBall.x += nx * overlap * (inv2 / invSum);
+      extraBall.z += nz * overlap * (inv2 / invSum);
+
+      const rvx = extraBall.vx - ball.vx;
+      const rvz = extraBall.vz - ball.vz;
+      const vn = rvx * nx + rvz * nz;
+      if (vn < 0) {
+        const j = -(1 + 0.92) * vn / invSum;
+        ball.vx -= j * inv1 * nx;
+        ball.vz -= j * inv1 * nz;
+        extraBall.vx += j * inv2 * nx;
+        extraBall.vz += j * inv2 * nz;
+
+        // Clamp speeds & exchange subtle spin
+        const s1 = Math.hypot(ball.vx, ball.vz);
+        if (s1 > BALL_MAX_SPEED) { ball.vx = (ball.vx / s1) * BALL_MAX_SPEED; ball.vz = (ball.vz / s1) * BALL_MAX_SPEED; }
+        const s2 = Math.hypot(extraBall.vx, extraBall.vz);
+        if (s2 > BALL_MAX_SPEED) { extraBall.vx = (extraBall.vx / s2) * BALL_MAX_SPEED; extraBall.vz = (extraBall.vz / s2) * BALL_MAX_SPEED; }
+
+        const avgSpin = (ball.spin + extraBall.spin) * 0.25;
+        ball.spin = ball.spin * 0.7 - avgSpin;
+        extraBall.spin = extraBall.spin * 0.7 + avgSpin;
+        ball.idleTimer = 0;
+        extraBall.idleTimer = 0;
+        sfx.play('bounce');
+        spawnParticles((ball.x + extraBall.x) * 0.5, 1.3, (ball.z + extraBall.z) * 0.5, 0xfef08a, 5, 8);
+      }
+      ball.meshGroup.position.set(ball.x, ball.r, ball.z);
+      extraBall.meshGroup.position.set(extraBall.x, extraBall.r, extraBall.z);
+    }
+  }
 }
 // ==================== COLLISIONS ====================
 export function resolveCollisions(dt) {
@@ -662,6 +711,7 @@ export function skipReplay() {
   if (!state.replayActive) return;
   state.replayActive = false;
   hideReplayPowerups();
+  if (!extraBall.active) extraBallGroup.visible = false;
   state.goalPauseTimer = 0.01;
   const rb = document.getElementById('replay-badge');
   if (rb) rb.classList.add('hidden');
@@ -683,6 +733,10 @@ export function onGoalScored(scoringTeam) {
     state.goalPauseTimer = 2.0;
     return;
   }
+
+  // Record exact goal-crossing frame, then immediately remove extraBall from live play
+  recordReplayFrame();
+  extraBall.deactivate();
 
   // Trigger 2.5s Instant Replay at 0.4x slow-mo
   if (state.replayBuffer.length >= 25 && !(state.controlMode === 'online' && net.role === 'guest')) {

@@ -543,6 +543,15 @@ function syncTouchControlsVisibility() {
   touchControlsEl.classList.toggle('hidden', !touchControlsVisible);
   const btn = document.getElementById('btn-touch-toggle');
   if (btn) btn.classList.toggle('border-sky-400/70', touchControlsVisible);
+  const emoteBar = document.getElementById('emote-bar');
+  if (emoteBar) {
+    emoteBar.classList.toggle('bottom-16', !touchControlsVisible);
+    emoteBar.classList.toggle('bottom-32', touchControlsVisible);
+  }
+  const desktopHint = document.getElementById('desktop-hint');
+  if (desktopHint) {
+    desktopHint.style.display = touchControlsVisible ? 'none' : '';
+  }
 }
 syncTouchControlsVisibility();
 const btnTouchToggle = document.getElementById('btn-touch-toggle');
