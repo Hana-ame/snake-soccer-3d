@@ -1,11 +1,19 @@
 // ==================== 游戏核心配置与数值平衡 ====================
-// 改数值、加球场尺寸、加道具或调整默认 AI 预设，直接修改本文件即可。
+// 改数值、加球场尺寸、加主题、加道具或调整默认 AI 预设，直接修改本文件即可。
 
 export const FIELD_PRESETS = {
   small:  { w: 54, h: 34, goalHalfH: 5.4, foodInit: 14, foodMax: 26, label: '小场' },
   medium: { w: 72, h: 46, goalHalfH: 6.8, foodInit: 20, foodMax: 36, label: '中场' },
   large:  { w: 92, h: 58, goalHalfH: 8.2, foodInit: 28, foodMax: 48, label: '大场' }
 };
+
+export const FIELD_THEMES = {
+  classic: { label: '经典绿茵', drag: 0.60, wallRest: 0.86 },
+  ice:     { label: '冰面球场', drag: 0.18, wallRest: 0.94 },
+  pinball: { label: '弹球台',   drag: 0.48, wallRest: 0.90 }
+};
+
+export const EMOTE_LIST = ['🔥', '💩', '😱', '😂'];
 
 export const GOAL_DEPTH = 4.2;
 export const POST_R = 0.30;
@@ -28,8 +36,8 @@ export const RADIAL_SEGS = 10;
 export const START_BODY_LEN = 2.0;
 export const MIN_BOOST_LEN = 4.0;
 export const MAX_BODY_LEN = 26.0;
-export const BOOST_SHRINK_RATE = 2.1; // 加速时每秒消耗长度
-export const POOP_INTERVAL = 0.52;    // 加速时拉屎间隔（秒）
+export const BOOST_SHRINK_RATE = 2.1;
+export const POOP_INTERVAL = 0.52;
 
 // 足球纯物理参数
 export const BALL_BASE_R = 1.35;
@@ -38,7 +46,7 @@ export const BALL_MAX_SPEED = 36.0;
 export const WALL_RESTITUTION = 0.86;
 export const NET_RESTITUTION = 0.30;
 
-export const MATCH_DURATION = 120; // 单局时长（秒）
+export const MATCH_DURATION = 120;
 
 // 内部高频固定步长引擎（240Hz）
 export const SIM_HZ = 240;
@@ -106,3 +114,8 @@ if (score > bestScore) { bestScore = score; bestDir = c.d; }
 
 const boost = me.canBoost && behindBall && Math.hypot(ball.x - me.x, ball.z - me.z) < 8;
 return { dir: bestDir, boost };`;
+
+const aiConfig = {
+  blue: { preset: 'balanced', iq: 3, aggression: 65, boostFreq: 50, defense: 45, useCode: false, code: DEFAULT_CUSTOM_AI_CODE, compiledFn: null, lastError: '' },
+  red:  { preset: 'balanced', iq: 3, aggression: 65, boostFreq: 50, defense: 45, useCode: false, code: DEFAULT_CUSTOM_AI_CODE, compiledFn: null, lastError: '' }
+};

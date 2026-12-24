@@ -1,195 +1,256 @@
-// ==================== 纯刚体足球物理、碰撞判定与进球逻辑 ====================
+// ==================== 纯刚体足球物理（含香蕉球/冰面/弹球柱/双球/缩圈）、表情气泡、狂欢事件与慢动作回放 ====================
 import {
-  GOAL_DEPTH, POST_R, SNAKE_HEAD_R, SNAKE_BODY_R,
+  FIELD_THEMES, DIRS, GOAL_DEPTH, POST_R, SNAKE_HEAD_R, SNAKE_BODY_R,
   BALL_BASE_R, BALL_LINEAR_DRAG, BALL_MAX_SPEED,
   WALL_RESTITUTION, NET_RESTITUTION
 } from './config.js';
-import { state, net, ball, hooks } from './state.js';
+import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
-import { scene, ballGroup, ballMesh, ballRing } from './scene.js';
+import {
+  scene, camera, ballGroup, ballMesh, ballRing,
+  extraBallGroup, buildStadium, updateShrinkVisuals
+} from './scene.js';
 import { distToSegmentSq } from './ai.js';
-import { spawnParticles } from './entities.js';
-import { broadcastToGuests } from './network.js';
+import { spawnParticles, spawnFood } from './entities.js';
+import { broadcastToGuests, sendToHost } from './network.js';
 
 // ==================== PURE RIGID-BODY BALL PHYSICS ====================
-export function resolveCircleBounce(cx, cz, cr, restitution) {
-  const dx = ball.x - cx;
-  const dz = ball.z - cz;
+export function resolveCircleBounce(b, cx, cz, cr, restitution, boostMult = 1.0) {
+  const dx = b.x - cx;
+  const dz = b.z - cz;
   const dist = Math.hypot(dx, dz);
-  const minD = ball.r + cr;
-  if (dist < minD && dist > 1e-5) {
+  const minD = b.r + cr;
+  if (dist < minD && dist > 1e-6) {
     const nx = dx / dist;
     const nz = dz / dist;
-    ball.x = cx + nx * minD;
-    ball.z = cz + nz * minD;
-    const vn = ball.vx * nx + ball.vz * nz;
+    b.x = cx + nx * (minD + 0.005);
+    b.z = cz + nz * (minD + 0.005);
+    const vn = b.vx * nx + b.vz * nz;
     if (vn < 0) {
-      ball.vx -= (1 + restitution) * vn * nx;
-      ball.vz -= (1 + restitution) * vn * nz;
-      sfx.play('bounce');
+      b.vx -= (1 + restitution) * vn * nx;
+      b.vz -= (1 + restitution) * vn * nz;
+      if (boostMult > 1.0) {
+        b.vx *= boostMult;
+        b.vz *= boostMult;
+        const spd = Math.hypot(b.vx, b.vz);
+        if (spd < 16) { b.vx += nx * 8; b.vz += nz * 8; }
+        if (spd > BALL_MAX_SPEED) { const k = BALL_MAX_SPEED / spd; b.vx *= k; b.vz *= k; }
+      }
+      sfx.play(boostMult > 1.0 ? 'powerkick' : 'bounce');
+      return true;
+    }
+  }
+  return false;
+}
+
+export function stepSingleBall(b, dt, checkGoal) {
+  const themeSpec = FIELD_THEMES[state.fieldTheme] || FIELD_THEMES.classic;
+  const targetR = (b === ball && state.giantBallTimer > 0) ? BALL_BASE_R * 1.72 : BALL_BASE_R;
+  b.r += (targetR - b.r) * Math.min(1, dt * 8);
+  b.meshGroup.scale.setScalar(b.r / BALL_BASE_R);
+
+  // Magnus curveball effect: angular spin bends ball trajectory laterally!
+  if (Math.abs(b.spin) > 0.05) {
+    const magAx = -b.vz * b.spin * 0.085;
+    const magAz =  b.vx * b.spin * 0.085;
+    b.vx += magAx * dt;
+    b.vz += magAz * dt;
+    b.spin *= Math.exp(-1.05 * dt);
+  } else {
+    b.spin = 0;
+  }
+
+  // Integrate position
+  b.x += b.vx * dt;
+  b.z += b.vz * dt;
+
+  // Continuous exponential rolling drag (theme-aware: Ice is super slippery!)
+  const damp = Math.exp(-themeSpec.drag * dt);
+  b.vx *= damp;
+  b.vz *= damp;
+  if (Math.hypot(b.vx, b.vz) < 0.05) { b.vx = 0; b.vz = 0; }
+
+  const wallRest = themeSpec.wallRest;
+  const effH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
+
+  // North & South pitch walls
+  if (b.z - b.r < -effH) {
+    b.z = -effH + b.r;
+    if (b.vz < 0) { b.vz = -b.vz * wallRest; b.spin *= 0.7; sfx.play('bounce'); }
+  } else if (b.z + b.r > effH) {
+    b.z = effH - b.r;
+    if (b.vz > 0) { b.vz = -b.vz * wallRest; b.spin *= 0.7; sfx.play('bounce'); }
+  }
+
+  // West & East walls: solid outside goal mouth, open inside goal mouth
+  const inGoalMouthZ = Math.abs(b.z) < (state.GOAL_HALF_H - b.r * 0.15);
+  if (!inGoalMouthZ) {
+    if (b.x - b.r < -state.HALF_W) {
+      b.x = -state.HALF_W + b.r;
+      if (b.vx < 0) { b.vx = -b.vx * wallRest; b.spin *= 0.7; sfx.play('bounce'); }
+    } else if (b.x + b.r > state.HALF_W) {
+      b.x = state.HALF_W - b.r;
+      if (b.vx > 0) { b.vx = -b.vx * wallRest; b.spin *= 0.7; sfx.play('bounce'); }
+    }
+  } else {
+    const maxNetX = state.HALF_W + GOAL_DEPTH - b.r;
+    if (b.x < -maxNetX) {
+      b.x = -maxNetX;
+      if (b.vx < 0) b.vx = -b.vx * NET_RESTITUTION;
+    } else if (b.x > maxNetX) {
+      b.x = maxNetX;
+      if (b.vx > 0) b.vx = -b.vx * NET_RESTITUTION;
+    }
+    if (Math.abs(b.x) > state.HALF_W) {
+      if (b.z - b.r < -state.GOAL_HALF_H) {
+        b.z = -state.GOAL_HALF_H + b.r;
+        if (b.vz < 0) b.vz = -b.vz * NET_RESTITUTION;
+      } else if (b.z + b.r > state.GOAL_HALF_H) {
+        b.z = state.GOAL_HALF_H - b.r;
+        if (b.vz > 0) b.vz = -b.vz * NET_RESTITUTION;
+      }
+    }
+  }
+
+  // 4 circular goalposts
+  resolveCircleBounce(b, -state.HALF_W, -state.GOAL_HALF_H, POST_R, 0.85);
+  resolveCircleBounce(b, -state.HALF_W,  state.GOAL_HALF_H, POST_R, 0.85);
+  resolveCircleBounce(b,  state.HALF_W, -state.GOAL_HALF_H, POST_R, 0.85);
+  resolveCircleBounce(b,  state.HALF_W,  state.GOAL_HALF_H, POST_R, 0.85);
+
+  // Pinball neon bumpers: elastic super-bounce!
+  for (const bmp of state.bumpers) {
+    if (resolveCircleBounce(b, bmp.x, bmp.z, bmp.r, 1.0, 1.32)) {
+      bmp.flash = 0.25;
+      spawnParticles(bmp.x, 1.8, bmp.z, 0xe879f9, 8, 8);
+    }
+  }
+
+  // Visual position & rolling rotation + curveball ring tint
+  b.meshGroup.position.set(b.x, b.r, b.z);
+  const bSpd = Math.hypot(b.vx, b.vz);
+  if (bSpd > 0.05) {
+    const axis = new THREE.Vector3(b.vz, 0, -b.vx).normalize();
+    b.mesh.rotateOnWorldAxis(axis, (bSpd * dt) / b.r);
+  }
+  if (b === ball) {
+    const curving = Math.abs(b.spin) > 2.2;
+    b.ring.material.color.setHex(curving ? 0x22d3ee : 0xf97316);
+    b.ring.material.opacity = bSpd > 2.2 ? Math.min(0.88, (bSpd - 2.2) / 14) : 0;
+  }
+
+  // Goal detection: ball CENTER crosses goal line inside goal mouth
+  if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H) {
+    if (b.x < -state.HALF_W) {
+      if (b === extraBall) extraBall.deactivate();
+      onGoalScored('red');
+    } else if (b.x > state.HALF_W) {
+      if (b === extraBall) extraBall.deactivate();
+      onGoalScored('blue');
     }
   }
 }
 
 export function stepBallPhysics(dt, checkGoal) {
-  const targetR = state.giantBallTimer > 0 ? BALL_BASE_R * 1.72 : BALL_BASE_R;
-  ball.r += (targetR - ball.r) * Math.min(1, dt * 8);
-  ballGroup.scale.setScalar(ball.r / BALL_BASE_R);
-
-  // Integrate position
-  ball.x += ball.vx * dt;
-  ball.z += ball.vz * dt;
-
-  // Continuous exponential rolling drag
-  const damp = Math.exp(-BALL_LINEAR_DRAG * dt);
-  ball.vx *= damp;
-  ball.vz *= damp;
-  if (Math.hypot(ball.vx, ball.vz) < 0.05) { ball.vx = 0; ball.vz = 0; }
-
-  // Pure geometry walls: North & South pitch walls
-  if (ball.z - ball.r < -state.HALF_H) {
-    ball.z = -state.HALF_H + ball.r;
-    if (ball.vz < 0) { ball.vz = -ball.vz * WALL_RESTITUTION; sfx.play('bounce'); }
-  } else if (ball.z + ball.r > state.HALF_H) {
-    ball.z = state.HALF_H - ball.r;
-    if (ball.vz > 0) { ball.vz = -ball.vz * WALL_RESTITUTION; sfx.play('bounce'); }
-  }
-
-  // West & East pitch walls (outside the physical goal opening [-GOAL_HALF_H, +GOAL_HALF_H])
-  if (Math.abs(ball.z) >= state.GOAL_HALF_H) {
-    if (ball.x - ball.r < -state.HALF_W) {
-      ball.x = -state.HALF_W + ball.r;
-      if (ball.vx < 0) { ball.vx = -ball.vx * WALL_RESTITUTION; sfx.play('bounce'); }
-    } else if (ball.x + ball.r > state.HALF_W) {
-      ball.x = state.HALF_W - ball.r;
-      if (ball.vx > 0) { ball.vx = -ball.vx * WALL_RESTITUTION; sfx.play('bounce'); }
-    }
-  } else {
-    // Inside goal opening Z range: collide physically with interior goal net back & side walls
-    if (ball.x < -state.HALF_W) {
-      if (ball.x - ball.r < -state.HALF_W - GOAL_DEPTH) {
-        ball.x = -state.HALF_W - GOAL_DEPTH + ball.r;
-        if (ball.vx < 0) { ball.vx = -ball.vx * NET_RESTITUTION; sfx.play('bounce'); }
-      }
-      if (ball.z - ball.r < -state.GOAL_HALF_H) {
-        ball.z = -state.GOAL_HALF_H + ball.r;
-        if (ball.vz < 0) ball.vz = -ball.vz * NET_RESTITUTION;
-      } else if (ball.z + ball.r > state.GOAL_HALF_H) {
-        ball.z = state.GOAL_HALF_H - ball.r;
-        if (ball.vz > 0) ball.vz = -ball.vz * NET_RESTITUTION;
-      }
-    } else if (ball.x > state.HALF_W) {
-      if (ball.x + ball.r > state.HALF_W + GOAL_DEPTH) {
-        ball.x = state.HALF_W + GOAL_DEPTH - ball.r;
-        if (ball.vx > 0) { ball.vx = -ball.vx * NET_RESTITUTION; sfx.play('bounce'); }
-      }
-      if (ball.z - ball.r < -state.GOAL_HALF_H) {
-        ball.z = -state.GOAL_HALF_H + ball.r;
-        if (ball.vz < 0) ball.vz = -ball.vz * NET_RESTITUTION;
-      } else if (ball.z + ball.r > state.GOAL_HALF_H) {
-        ball.z = state.GOAL_HALF_H - ball.r;
-        if (ball.vz > 0) ball.vz = -ball.vz * NET_RESTITUTION;
-      }
-    }
-  }
-
-  // 4 Physical Goalposts (pure circle-circle elastic bounce, zero suction)
-  resolveCircleBounce(-state.HALF_W, -state.GOAL_HALF_H, POST_R, WALL_RESTITUTION);
-  resolveCircleBounce(-state.HALF_W,  state.GOAL_HALF_H, POST_R, WALL_RESTITUTION);
-  resolveCircleBounce( state.HALF_W, -state.GOAL_HALF_H, POST_R, WALL_RESTITUTION);
-  resolveCircleBounce( state.HALF_W,  state.GOAL_HALF_H, POST_R, WALL_RESTITUTION);
-
-  // Pure goal-line crossing check (ball CENTER crosses the goal line!)
-  if (checkGoal && Math.abs(ball.z) < state.GOAL_HALF_H) {
-    if (ball.x < -state.HALF_W) {
-      onGoalScored('red');
-    } else if (ball.x > state.HALF_W) {
-      onGoalScored('blue');
-    }
-  }
-
-  // Visual rolling rotation
-  ballGroup.position.set(ball.x, ball.r, ball.z);
-  const speed = Math.hypot(ball.vx, ball.vz);
-  if (speed > 0.05) {
-    const axis = new THREE.Vector3(ball.vz, 0, -ball.vx).normalize();
-    ballMesh.rotateOnWorldAxis(axis, (speed * dt) / ball.r);
-  }
-
-  // Danger ring glow when moving
-  if (speed > 2.2) {
-    ballRing.material.opacity = Math.min(0.85, (speed - 2.2) / 14);
-    ballRing.material.color.setHex(speed > 22 ? 0xef4444 : 0xf97316);
-    if (speed > 20 && Math.random() < 0.45) {
-      spawnParticles(ball.x, ball.r * 0.6, ball.z, 0xf97316, 1, 2.5);
-    }
-  } else {
-    ballRing.material.opacity = 0;
+  stepSingleBall(ball, dt, checkGoal);
+  if (extraBall.active) {
+    stepSingleBall(extraBall, dt, checkGoal);
   }
 }
-
 // ==================== COLLISIONS ====================
 export function resolveCollisions(dt) {
-  const ballSpeed = Math.hypot(ball.vx, ball.vz);
-  const ballMass = state.giantBallTimer > 0 ? 2.4 : 1.0;
+  const activeBalls = extraBall.active ? [ball, extraBall] : [ball];
+
+  // Balls crush severed-tail obstacles on contact!
+  for (const b of activeBalls) {
+    const bSpd = Math.hypot(b.vx, b.vz);
+    if (bSpd > 1.8) {
+      for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
+        const blk = state.severedBlocks[i];
+        if (Math.hypot(b.x - blk.x, b.z - blk.z) < b.r + blk.r) {
+          scene.remove(blk.mesh);
+          state.severedBlocks.splice(i, 1);
+          b.vx *= 0.94;
+          b.vz *= 0.94;
+          sfx.play('bounce');
+          spawnParticles(blk.x, 0.6, blk.z, 0xfacc15, 7, 7);
+        }
+      }
+    }
+  }
 
   for (const s of state.snakes) {
     if (!s.alive) continue;
 
-    // 1. PURE PHYSICS Snake HEAD kicks the ball — kick force scales with snake body length!
-    const dxB = ball.x - s.x;
-    const dzB = ball.z - s.z;
-    const distB = Math.hypot(dxB, dzB);
-    const minHeadBall = SNAKE_HEAD_R + ball.r;
+    // 1. PURE PHYSICS Snake HEAD kicks active ball(s) — with Magnus curveball spin!
+    for (const b of activeBalls) {
+      const bMass = (b === ball && state.giantBallTimer > 0) ? 2.4 : 1.0;
+      const dxB = b.x - s.x;
+      const dzB = b.z - s.z;
+      const distB = Math.hypot(dxB, dzB);
+      const minHeadBall = SNAKE_HEAD_R + b.r;
 
-    if (distB < minHeadBall && distB > 1e-5) {
-      const nx = dxB / distB;
-      const nz = dzB / distB;
-      // Separate penetration cleanly along normal
-      ball.x = s.x + nx * (minHeadBall + 0.02);
-      ball.z = s.z + nz * (minHeadBall + 0.02);
+      if (distB < minHeadBall && distB > 1e-5) {
+        const nx = dxB / distB;
+        const nz = dzB / distB;
+        b.x = s.x + nx * (minHeadBall + 0.02);
+        b.z = s.z + nz * (minHeadBall + 0.02);
 
-      // Balanced effective mass & elastic punch: longer snakes hit harder without uncontrollable teleport shots
-      const snakeMass = 0.75 + Math.pow(s.bodyLength, 0.85) * 0.28;
-      const e = s.buffs.power > 0 ? 1.48 : 1.04;
+        const snakeMass = 0.75 + Math.pow(s.bodyLength, 0.85) * 0.28;
+        const e = s.buffs.power > 0 ? 1.48 : 1.04;
 
-      const rvx = ball.vx - s.vx;
-      const rvz = ball.vz - s.vz;
-      const vn = rvx * nx + rvz * nz;
+        const rvx = b.vx - s.vx;
+        const rvz = b.vz - s.vz;
+        const vn = rvx * nx + rvz * nz;
 
-      if (vn < 0) {
-        const j = -(1 + e) * vn / (1 / ballMass + 1 / snakeMass);
-        ball.vx += (j / ballMass) * nx;
-        ball.vz += (j / ballMass) * nz;
+        if (vn < 0) {
+          const j = -(1 + e) * vn / (1 / bMass + 1 / snakeMass);
+          b.vx += (j / bMass) * nx;
+          b.vz += (j / bMass) * nz;
 
-        // Subtle physical tangential friction transfer
-        const tx = -nz, tz = nx;
-        const vt = rvx * tx + rvz * tz;
-        ball.vx -= vt * 0.14 * tx;
-        ball.vz -= vt * 0.14 * tz;
-      }
+          // Tangential slice imparts Magnus curveball spin!
+          const tx = -nz, tz = nx;
+          const vt = rvx * tx + rvz * tz;
+          b.vx -= vt * 0.14 * tx;
+          b.vz -= vt * 0.14 * tz;
+          b.spin = Math.max(-14, Math.min(14, b.spin - vt * 0.30));
+        }
 
-      ball.lastKicker = s;
-      s.kickImmunity = 0.24;
+        b.lastKicker = s;
+        s.kickImmunity = 0.24;
 
-      let postSpeed = Math.hypot(ball.vx, ball.vz);
-      if (postSpeed > BALL_MAX_SPEED) {
-        const k = BALL_MAX_SPEED / postSpeed;
-        ball.vx *= k;
-        ball.vz *= k;
-        postSpeed = BALL_MAX_SPEED;
-      }
-      if (postSpeed > 18 || s.buffs.power > 0) {
-        sfx.play('powerkick');
-        state.screenShake = Math.max(state.screenShake, 0.22);
-        spawnParticles(ball.x, ball.r, ball.z, 0xf97316, 10, 9);
-      } else {
-        sfx.play('kick');
-        spawnParticles(ball.x, ball.r, ball.z, 0xffffff, 5, 5);
+        let postSpeed = Math.hypot(b.vx, b.vz);
+        if (postSpeed > BALL_MAX_SPEED) {
+          const k = BALL_MAX_SPEED / postSpeed;
+          b.vx *= k;
+          b.vz *= k;
+          postSpeed = BALL_MAX_SPEED;
+        }
+        if (postSpeed > 18 || s.buffs.power > 0) {
+          sfx.play('powerkick');
+          state.screenShake = Math.max(state.screenShake, 0.22);
+          spawnParticles(b.x, b.r, b.z, Math.abs(b.spin) > 3.5 ? 0x22d3ee : 0xf97316, 10, 9);
+        } else {
+          sfx.play('kick');
+          spawnParticles(b.x, b.r, b.z, 0xffffff, 5, 5);
+        }
       }
     }
 
+    // 1b. Snake hitting severed-tail obstacle dies!
+    if (s.invulnTimer <= 0 && s.buffs.shield <= 0) {
+      for (const blk of state.severedBlocks) {
+        if (blk.ownerId === s.id && blk.safeTimer > 0) continue;
+        if (Math.hypot(s.x - blk.x, s.z - blk.z) < SNAKE_HEAD_R + blk.r * 0.85) {
+          s.die(`🧱💀 ${s.name} 一头撞上了断尾路障!`);
+          break;
+        }
+      }
+    }
+    if (!s.alive) continue;
+
     // 2. TWIST: Ball crushing continuous snake BODY kills the snake!
+    const ballSpeed = Math.hypot(ball.vx, ball.vz);
     if (s.invulnTimer <= 0 && ballSpeed > 2.4) {
       const hitR = ball.r + SNAKE_BODY_R * 0.80;
       const hitRSq = hitR * hitR;
@@ -370,14 +431,169 @@ export function showGoalBanner(scoringTeam) {
   state.gameState = 'goal_pause';
 }
 
+export function sendLocalEmote(emoji) {
+  if (state.controlMode === 'online' && net.role === 'guest') {
+    sendToHost({ t: 'emote', emoji });
+    const meSnake = state.snakes.find(s => s.controller === net.myId);
+    if (meSnake) triggerEmote(meSnake.id, emoji, false);
+    return;
+  }
+  const myCtrl = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
+  const meSnake = state.snakes.find(s => s.controller === myCtrl);
+  if (meSnake) triggerEmote(meSnake.id, emoji, true);
+}
+
+export function triggerEmote(snakeId, emoji, broadcast = false) {
+  const layer = document.getElementById('emote-layer');
+  if (!layer) return;
+  if (broadcast && state.controlMode === 'online' && net.role === 'host' && net.connected) {
+    broadcastToGuests({ t: 'emote', id: snakeId, emoji });
+  }
+  const el = document.createElement('div');
+  el.className = 'fixed text-3xl sm:text-4xl select-none -translate-x-1/2 -translate-y-1/2 drop-shadow-[0_3px_10px_rgba(0,0,0,0.65)]';
+  el.textContent = emoji;
+  layer.appendChild(el);
+  state.activeEmotes.push({ snakeId, el, age: 0, maxAge: 1.55 });
+}
+
+export function updateEmotes(dt) {
+  const proj = new THREE.Vector3();
+  for (let i = state.activeEmotes.length - 1; i >= 0; i--) {
+    const em = state.activeEmotes[i];
+    em.age += dt;
+    if (em.age >= em.maxAge) {
+      em.el.remove();
+      state.activeEmotes.splice(i, 1);
+      continue;
+    }
+    const s = state.snakes.find(x => x.id === em.snakeId);
+    if (!s || !s.alive) {
+      em.el.style.opacity = '0';
+      continue;
+    }
+    const lift = 3.2 + em.age * 1.4;
+    proj.set(s.x, lift, s.z).project(camera);
+    if (proj.z > 1) {
+      em.el.style.opacity = '0';
+      continue;
+    }
+    const px = (proj.x * 0.5 + 0.5) * window.innerWidth;
+    const py = (-proj.y * 0.5 + 0.5) * window.innerHeight;
+    const scale = em.age < 0.16 ? (0.5 + (em.age / 0.16) * 0.65) : 1.05;
+    const alpha = em.age > em.maxAge - 0.35 ? Math.max(0, (em.maxAge - em.age) / 0.35) : 1;
+    em.el.style.left = `${px}px`;
+    em.el.style.top = `${py}px`;
+    em.el.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(2)})`;
+    em.el.style.opacity = alpha.toFixed(2);
+  }
+}
+
+export function triggerChaosEvent() {
+  const pick = ['double_ball', 'giant_goal', 'golden_rain'][Math.floor(Math.random() * 3)];
+  sfx.play('powerup');
+  if (pick === 'double_ball') {
+    state.doubleBallTimer = 12.0;
+    extraBall.active = true;
+    extraBall.x = 0;
+    extraBall.z = (Math.random() - 0.5) * (state.HALF_H * 0.6);
+    extraBall.vx = (Math.random() < 0.5 ? -1 : 1) * 8;
+    extraBall.vz = (Math.random() - 0.5) * 6;
+    extraBall.spin = 0;
+    extraBall.r = BALL_BASE_R;
+    extraBallGroup.visible = true;
+    hooks.addFeed('🎉 中场狂欢：⚽⚽ 双球时刻（12秒）！两颗球都能进球！');
+  } else if (pick === 'giant_goal') {
+    state.giantGoalTimer = 10.0;
+    state.GOAL_HALF_H = Math.min(state.HALF_H - 2.4, state.baseGoalHalfH * 1.48);
+    buildStadium();
+    hooks.addFeed('🎉 中场狂欢：🥅 巨型球门（10秒）！快趁机狂轰滥炸！');
+  } else {
+    for (let i = 0; i < 6; i++) {
+      spawnFood(undefined, undefined, true);
+    }
+    hooks.addFeed('🎉 中场狂欢：🌟 黄金食物雨！全场空投 6 颗双倍金豆！');
+  }
+}
+
+export function recordReplayFrame() {
+  state.replayBuffer.push({
+    b: [ball.x, ball.z, ball.r],
+    eb: extraBall.active ? [extraBall.x, extraBall.z, extraBall.r] : null,
+    snakes: state.snakes.map(s => ({
+      id: s.id, a: s.alive, x: s.x, z: s.z, d: s.dir,
+      pts: s.points.map(p => ({ x: p.x, z: p.z }))
+    }))
+  });
+  if (state.replayBuffer.length > 150) state.replayBuffer.shift();
+}
+
+export function applyReplayFrame(frame) {
+  if (!frame) return;
+  ball.x = frame.b[0]; ball.z = frame.b[1]; ball.r = frame.b[2];
+  ballGroup.position.set(ball.x, ball.r, ball.z);
+  ballGroup.scale.setScalar(ball.r / BALL_BASE_R);
+  if (frame.eb) {
+    extraBallGroup.visible = true;
+    extraBallGroup.position.set(frame.eb[0], frame.eb[2], frame.eb[1]);
+  } else {
+    extraBallGroup.visible = false;
+  }
+  for (const fs of frame.snakes) {
+    const s = state.snakes.find(x => x.id === fs.id);
+    if (!s) continue;
+    s.group.visible = fs.a;
+    if (fs.a) {
+      s.x = fs.x; s.z = fs.z; s.dir = fs.d;
+      s.visualAngle = DIRS[fs.d].angle;
+      s.points = fs.pts.map(p => ({ x: p.x, z: p.z }));
+      s.headGroup.position.set(s.x, 0.72, s.z);
+      s.headGroup.rotation.y = -s.visualAngle;
+      s.rebuildContinuousBody();
+    }
+  }
+}
+
+export function skipReplay() {
+  if (!state.replayActive) return;
+  state.replayActive = false;
+  state.goalPauseTimer = 0.01;
+  const rb = document.getElementById('replay-badge');
+  if (rb) rb.classList.add('hidden');
+}
+
 export function onGoalScored(scoringTeam) {
   addScore(scoringTeam, 5);
   state.stats.goals++;
   showGoalBanner(scoringTeam);
   if (state.controlMode === 'online' && net.role === 'host') broadcastToGuests({ t: 'goal', team: scoringTeam });
   hooks.addFeed(`⚽ ${scoringTeam === 'blue' ? '蓝队' : '红队'} 进球! +5分`);
-  state.goalPauseTimer = 2.0;
+
+  if (state.suddenDeath) {
+    hooks.addFeed(`🏆 金球绝杀！${scoringTeam === 'blue' ? '蓝队' : '红队'}赢得缩圈加时赛！`);
+    state.suddenDeath = false;
+    state.shrinkInset = 0;
+    updateShrinkVisuals();
+    setTimeout(() => hooks.endMatch(), 1400);
+    state.goalPauseTimer = 2.0;
+    return;
+  }
+
+  // Trigger 2.5s Instant Replay at 0.4x slow-mo
+  if (state.replayBuffer.length >= 25 && !(state.controlMode === 'online' && net.role === 'guest')) {
+    state.replayFrames = state.replayBuffer.slice();
+    state.replayBuffer = [];
+    state.replayCursor = 0;
+    state.replayActive = true;
+    state.goalPauseTimer = (state.replayFrames.length / 60) / 0.4 + 0.4;
+    const rb = document.getElementById('replay-badge');
+    if (rb) rb.classList.remove('hidden');
+  } else {
+    state.goalPauseTimer = 2.0;
+  }
 }
 
 
 hooks.showGoalBanner = showGoalBanner;
+hooks.triggerEmote = triggerEmote;
+hooks.sendLocalEmote = sendLocalEmote;
+hooks.skipReplay = skipReplay;

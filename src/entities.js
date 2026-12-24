@@ -1,10 +1,10 @@
-// ==================== 游戏实体：3D连续管道蛇、食物、大便、道具、粒子 ====================
+// ==================== 游戏实体：3D连续管道蛇（含断尾求生）、食物、大便、道具、粒子 ====================
 import {
   DIRS, SNAKE_BASE_SPEED, SNAKE_BOOST_SPEED, SNAKE_HEAD_R, SNAKE_BODY_R,
   RADIAL_SEGS, START_BODY_LEN, MIN_BOOST_LEN, MAX_BODY_LEN,
   BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES
 } from './config.js';
-import { state, aiConfig, net, inputState, touchJoy, hooks } from './state.js';
+import { state, aiConfig, net, inputState, touchJoy, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
 import {
   scene, eyeWhiteGeo, eyePupilGeo, foodGeo, particleGeo,
@@ -212,6 +212,7 @@ export class Snake {
       );
       outerAura.rotation.x = -Math.PI / 2;
 
+      // Forward-pointing heading chevron on the ground halo
       const fwdChevron = new THREE.Mesh(
         new THREE.ConeGeometry(0.42, 0.85, 3),
         new THREE.MeshBasicMaterial({ color: haloColor, transparent: true, opacity: 0.95 })
@@ -223,6 +224,7 @@ export class Snake {
       this.headGroup.add(this.playerHalo);
 
       if (isLocalMe) {
+        // Floating downward-pointing 3D overhead marker arrow
         this.playerArrow = new THREE.Group();
         this.playerArrow.position.set(0, 2.85, 0);
         const arrowMat = new THREE.MeshBasicMaterial({ color: haloColor });
@@ -253,6 +255,8 @@ export class Snake {
     this.invulnTimer = 0;
     this.kickImmunity = 0;
     this.boostPoopTimer = 0;
+    this.severCooldown = 0;
+    this.dashTimer = 0;
     this.boosting = false;
     this.buffs = { power: 0, shield: 0, magnet: 0 };
 
@@ -555,6 +559,49 @@ export class Snake {
     this.bodyLength = Math.min(MAX_BODY_LEN, this.bodyLength + amount);
   }
 
+  severTail() {
+    if (!this.alive || this.bodyLength < 5.0 || this.severCooldown > 0) return false;
+    const keepLen = Math.max(START_BODY_LEN, this.bodyLength * 0.5);
+    // Sample obstacle blocks along the severed back half of the polyline
+    let acc = 0;
+    let nextDrop = keepLen + 0.6;
+    const blkGeo = new THREE.BoxGeometry(1.12, 0.92, 1.12);
+    for (let i = 0; i < this.points.length - 1; i++) {
+      const a = this.points[i], b = this.points[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (segLen < 1e-5) continue;
+      while (nextDrop <= acc + segLen) {
+        const t = (nextDrop - acc) / segLen;
+        const bx = a.x + (b.x - a.x) * t;
+        const bz = a.z + (b.z - a.z) * t;
+        const blkMat = new THREE.MeshStandardMaterial({
+          color: this.primaryHex,
+          emissive: this.primaryHex,
+          emissiveIntensity: 0.25,
+          roughness: 0.55
+        });
+        const mesh = new THREE.Mesh(blkGeo, blkMat);
+        mesh.position.set(bx, 0.50, bz);
+        mesh.rotation.y = Math.random() * 0.6;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        scene.add(mesh);
+        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, mesh, age: 0, maxAge: 14, ownerId: this.id, safeTimer: 0.65 });
+        nextDrop += 1.25;
+      }
+      acc += segLen;
+    }
+    this.bodyLength = keepLen;
+    this.trimPolylineToLength();
+    this.invulnTimer = Math.max(this.invulnTimer, 0.55);
+    this.dashTimer = 0.55;
+    this.severCooldown = 6.0;
+    sfx.play('powerup');
+    spawnParticles(this.x, 1.0, this.z, 0xfacc15, 12, 9);
+    hooks.addFeed(`✂️ ${this.name} 断尾求生！留下路障并获得爆发冲刺`);
+    return true;
+  }
+
   getTailPos() {
     return this.points[this.points.length - 1] || { x: this.x, z: this.z };
   }
@@ -601,6 +648,8 @@ export class Snake {
     if (this.kickImmunity > 0) this.kickImmunity -= dt;
     if (this.aiTurnCooldown > 0) this.aiTurnCooldown -= dt;
     if (this.aiThinkTimer > 0) this.aiThinkTimer -= dt;
+    if (this.severCooldown > 0) this.severCooldown -= dt;
+    if (this.dashTimer > 0) this.dashTimer -= dt;
 
     for (const k of ['power', 'shield', 'magnet']) {
       if (this.buffs[k] > 0) this.buffs[k] = Math.max(0, this.buffs[k] - dt);
@@ -673,13 +722,27 @@ export class Snake {
     const frozen = state.freezeTeamTimer[this.team] > 0;
     const lengthSpeedBonus = Math.min(5.2, Math.sqrt(Math.max(0, this.bodyLength - START_BODY_LEN)) * 1.15);
     let speed = (this.boosting ? SNAKE_BOOST_SPEED : SNAKE_BASE_SPEED) + lengthSpeedBonus;
+    if (this.dashTimer > 0) speed *= 1.45;
     if (frozen) speed *= 0.62;
     this.currentSpeed = speed;
 
     const d = DIRS[this.dir];
     const pad = SNAKE_HEAD_R + 0.15;
-    const nextX = Math.max(-state.HALF_W + pad, Math.min(state.HALF_W - pad, this.x + d.x * speed * dt));
-    const nextZ = Math.max(-state.HALF_H + pad, Math.min(state.HALF_H - pad, this.z + d.z * speed * dt));
+    const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
+    const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
+    let nextX = Math.max(-boundW + pad, Math.min(boundW - pad, this.x + d.x * speed * dt));
+    let nextZ = Math.max(-boundH + pad, Math.min(boundH - pad, this.z + d.z * speed * dt));
+
+    // Keep snakes out of pinball bumper pillars
+    for (const bmp of state.bumpers) {
+      const dx = nextX - bmp.x, dz = nextZ - bmp.z;
+      const dist = Math.hypot(dx, dz);
+      const minD = bmp.r + SNAKE_HEAD_R + 0.08;
+      if (dist < minD && dist > 1e-5) {
+        nextX = bmp.x + (dx / dist) * minD;
+        nextZ = bmp.z + (dz / dist) * minD;
+      }
+    }
 
     const moved = Math.hypot(nextX - this.x, nextZ - this.z);
     this.vx = dt > 1e-5 ? (nextX - this.x) / dt : 0;
@@ -712,6 +775,9 @@ export function clearEntities() {
   state.poops.forEach(p => scene.remove(p.mesh)); state.poops = [];
   state.powerups.forEach(pu => scene.remove(pu.mesh)); state.powerups = [];
   state.particles.forEach(p => scene.remove(p.mesh)); state.particles = [];
+  state.severedBlocks.forEach(b => scene.remove(b.mesh)); state.severedBlocks = [];
+  state.activeEmotes.forEach(e => e.el.remove()); state.activeEmotes = [];
+  extraBall.deactivate();
 }
 
 export function spawnTeams() {

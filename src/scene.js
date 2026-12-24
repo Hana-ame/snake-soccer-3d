@@ -1,6 +1,6 @@
-// ==================== Three.js 3D 场景、球场与镜头 ====================
-import { FIELD_PRESETS, GOAL_DEPTH, POST_R, BALL_BASE_R } from './config.js';
-import { state, net, ball, hooks } from './state.js';
+// ==================== Three.js 3D 场景、球场皮肤、缩圈围栏与镜头 ====================
+import { FIELD_PRESETS, FIELD_THEMES, GOAL_DEPTH, POST_R, BALL_BASE_R } from './config.js';
+import { state, net, ball, extraBall, hooks } from './state.js';
 
 // ==================== PROCEDURAL TEXTURES ====================
 function createPitchTexture() {
@@ -11,14 +11,40 @@ function createPitchTexture() {
 
   const stripes = 12;
   const sw = c.width / stripes;
-  for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#1e7e3c' : '#248f46';
-    ctx.fillRect(i * sw, 0, sw + 1, c.height);
-  }
-
-  ctx.fillStyle = 'rgba(255,255,255,0.025)';
-  for (let i = 0; i < 1600; i++) {
-    ctx.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2);
+  if (state.fieldTheme === 'ice') {
+    for (let i = 0; i < stripes; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#bae6fd' : '#e0f2fe';
+      ctx.fillRect(i * sw, 0, sw + 1, c.height);
+    }
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 45; i++) {
+      const sx = Math.random() * c.width, sy = Math.random() * c.height;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + (Math.random() - 0.5) * 90, sy + (Math.random() - 0.5) * 50);
+      ctx.stroke();
+    }
+  } else if (state.fieldTheme === 'pinball') {
+    ctx.fillStyle = '#0f1024';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.24)';
+    ctx.lineWidth = 2;
+    for (let x = 0; x <= c.width; x += 48) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, c.height); ctx.stroke();
+    }
+    for (let y = 0; y <= c.height; y += 48) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke();
+    }
+  } else {
+    for (let i = 0; i < stripes; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#1e7e3c' : '#248f46';
+      ctx.fillRect(i * sw, 0, sw + 1, c.height);
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.025)';
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2);
+    }
   }
 
   ctx.strokeStyle = 'rgba(255,255,255,0.82)';
@@ -269,6 +295,60 @@ export function buildStadium() {
     lamp.lookAt(0, 0, 0);
     stadiumGroup.add(lamp);
   });
+
+  // Pinball arena: 4 glowing neon elastic bumpers in midfield
+  state.bumpers.length = 0;
+  if (state.fieldTheme === 'pinball') {
+    const bx = state.HALF_W * 0.28;
+    const bz = state.HALF_H * 0.42;
+    const bCoords = [[-bx, -bz], [bx, -bz], [-bx, bz], [bx, bz]];
+    const bColors = [0x22d3ee, 0xe879f9, 0xe879f9, 0x22d3ee];
+    bCoords.forEach(([x, z], idx) => {
+      const col = bColors[idx];
+      const bGroup = new THREE.Group();
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.55, 1.72, 2.2, 20),
+        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.65, roughness: 0.25, metalness: 0.4 })
+      );
+      cyl.position.y = 1.1;
+      cyl.castShadow = true;
+      const cap = new THREE.Mesh(
+        new THREE.TorusGeometry(1.62, 0.16, 10, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      cap.rotation.x = Math.PI / 2;
+      cap.position.y = 2.15;
+      bGroup.add(cyl, cap);
+      bGroup.position.set(x, 0, z);
+      stadiumGroup.add(bGroup);
+      state.bumpers.push({ x, z, r: 1.70, mesh: bGroup, flash: 0 });
+    });
+  }
+}
+
+// Sudden Death shrinking red laser boundary rails
+export const shrinkGroup = new THREE.Group();
+shrinkGroup.visible = false;
+scene.add(shrinkGroup);
+const laserMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.82 });
+const laserN = new THREE.Mesh(new THREE.BoxGeometry(1, 1.4, 0.35), laserMat);
+const laserS = new THREE.Mesh(new THREE.BoxGeometry(1, 1.4, 0.35), laserMat);
+const laserW = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
+const laserE = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
+shrinkGroup.add(laserN, laserS, laserW, laserE);
+
+export function updateShrinkVisuals() {
+  if (!state.suddenDeath || state.shrinkInset <= 0.05) {
+    shrinkGroup.visible = false;
+    return;
+  }
+  shrinkGroup.visible = true;
+  const aw = Math.max(12, state.HALF_W - state.shrinkInset);
+  const ah = Math.max(8, state.HALF_H - state.shrinkInset * 0.72);
+  laserN.scale.set(aw * 2, 1, 1); laserN.position.set(0, 0.75, -ah);
+  laserS.scale.set(aw * 2, 1, 1); laserS.position.set(0, 0.75, ah);
+  laserW.scale.set(1, 1, ah * 2); laserW.position.set(-aw, 0.75, 0);
+  laserE.scale.set(1, 1, ah * 2); laserE.position.set(aw, 0.75, 0);
 }
 
 export function updateFieldSizeButtons() {
@@ -280,6 +360,23 @@ export function updateFieldSizeButtons() {
   });
 }
 
+
+export function updateFieldThemeButtons() {
+  document.querySelectorAll('.ftheme-btn').forEach(b => {
+    const active = b.dataset.ftheme === state.fieldTheme;
+    b.className = `ftheme-btn px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+      active ? 'bg-emerald-500 text-slate-950 shadow' : 'bg-white/10 text-slate-300 hover:bg-white/15'
+    }`;
+  });
+}
+
+export function setFieldTheme(themeKey) {
+  if (!FIELD_THEMES[themeKey]) return;
+  state.fieldTheme = themeKey;
+  buildStadium();
+  updateFieldThemeButtons();
+}
+
 export function setFieldSize(sizeKey) {
   if (!FIELD_PRESETS[sizeKey]) return;
   state.fieldSizeKey = sizeKey;
@@ -288,7 +385,8 @@ export function setFieldSize(sizeKey) {
   state.FIELD_H = p.h;
   state.HALF_W = state.FIELD_W / 2;
   state.HALF_H = state.FIELD_H / 2;
-  state.GOAL_HALF_H = p.goalHalfH;
+  state.baseGoalHalfH = p.goalHalfH;
+  state.GOAL_HALF_H = state.baseGoalHalfH;
   state.foodInitCount = p.foodInit;
   state.foodMaxCount = p.foodMax;
 
@@ -341,6 +439,24 @@ ballGroup.add(ballRing);
 scene.add(ballGroup);
 
 
+export const extraBallGroup = new THREE.Group();
+export const extraBallMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(BALL_BASE_R, 24, 24),
+  new THREE.MeshStandardMaterial({ map: createSoccerBallTexture(), color: 0xfde047, roughness: 0.25, metalness: 0.2 })
+);
+extraBallMesh.castShadow = true;
+extraBallGroup.add(extraBallMesh);
+export const extraBallRing = new THREE.Mesh(
+  new THREE.RingGeometry(BALL_BASE_R + 0.15, BALL_BASE_R + 0.45, 32),
+  new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
+);
+extraBallRing.rotation.x = -Math.PI / 2;
+extraBallRing.position.y = -BALL_BASE_R + 0.06;
+extraBallGroup.add(extraBallRing);
+extraBallGroup.visible = false;
+scene.add(extraBallGroup);
+
+
 // ==================== CAMERA UPDATE ====================
 const camTarget = new THREE.Vector3(0, 0, 0);
 const _projVec = new THREE.Vector3();
@@ -368,6 +484,7 @@ export function updateCamera(dt, t) {
     desiredPos = new THREE.Vector3(fx, (24 + (scaleRatio - 1) * 4 + extraH) * Math.sqrt(aspectZoom), fz + (20 + (scaleRatio - 1) * 3 + extraH * 0.75) * Math.sqrt(aspectZoom));
     desiredLook = new THREE.Vector3(fx, 0, fz);
   } else {
+    // Blend ball + player position and dynamically pull back so player snake never leaves viewport
     const hasP1 = !!(p1 && p1.alive);
     const bx = hasP1 ? (ball.x * 0.22 + p1.x * 0.26) : (ball.x * 0.22);
     const bz = hasP1 ? (ball.z * 0.18 + p1.z * 0.24) : (ball.z * 0.18);
@@ -393,6 +510,7 @@ export function updateCamera(dt, t) {
 
   camera.lookAt(camTarget);
 
+  // Off-screen screen-edge arrow fallback if player snake ever reaches viewport border
   if (edgeEl && p1 && p1.alive && (state.gameState === 'playing' || state.gameState === 'goal_pause')) {
     _projVec.set(p1.x, 1.0, p1.z).project(camera);
     const offScreen = _projVec.z > 1 || Math.abs(_projVec.x) > 0.92 || Math.abs(_projVec.y) > 0.90;
@@ -419,8 +537,16 @@ export function updateCamera(dt, t) {
 }
 
 
+ball.meshGroup = ballGroup;
+ball.mesh = ballMesh;
+ball.ring = ballRing;
+extraBall.meshGroup = extraBallGroup;
+extraBall.mesh = extraBallMesh;
+extraBall.ring = extraBallRing;
+
 hooks.onBallReset = () => {
   ballGroup.position.set(0, BALL_BASE_R, 0);
   ballGroup.scale.set(1, 1, 1);
   ballRing.material.opacity = 0;
+  ballRing.material.color.setHex(0xf97316);
 };

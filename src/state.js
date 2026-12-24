@@ -6,15 +6,20 @@ import { FIELD_PRESETS, AI_PRESETS, DEFAULT_CUSTOM_AI_CODE, MATCH_DURATION, BALL
 const initPreset = FIELD_PRESETS.medium;
 
 export const state = {
-  // 动态球场尺寸
+  // 动态球场尺寸与主题
   fieldSizeKey: 'medium',
+  fieldTheme: 'classic',
   FIELD_W: initPreset.w,
   FIELD_H: initPreset.h,
   HALF_W: initPreset.w / 2,
   HALF_H: initPreset.h / 2,
   GOAL_HALF_H: initPreset.goalHalfH,
+  baseGoalHalfH: initPreset.goalHalfH,
   foodInitCount: initPreset.foodInit,
   foodMaxCount: initPreset.foodMax,
+  bumpers: [],
+  suddenDeath: false,
+  shrinkInset: 0,
 
   // 比赛模式与流程
   gameState: 'menu', // 'menu' | 'playing' | 'paused' | 'goal_pause' | 'gameover'
@@ -43,6 +48,18 @@ export const state = {
   poops: [],
   powerups: [],
   particles: [],
+  severedBlocks: [],
+  activeEmotes: [],
+
+  // 中场狂欢事件与慢动作回放
+  nextChaosTime: 90,
+  giantGoalTimer: 0,
+  doubleBallTimer: 0,
+  replayBuffer: [],
+  replayFrames: [],
+  replayRecordAccum: 0,
+  replayActive: false,
+  replayCursor: 0,
 
   // 刷怪计时
   foodSpawnTimer: 0,
@@ -79,18 +96,31 @@ export const inputState = { p1Boost: false, p2Boost: false };
 export const touchJoy = { active: false, dir: null };
 
 export const ball = {
-  x: 0, z: 0, vx: 0, vz: 0, r: BALL_BASE_R,
+  x: 0, z: 0, vx: 0, vz: 0, spin: 0, r: BALL_BASE_R,
   lastKicker: null,
+  meshGroup: null, mesh: null, ring: null,
   reset() {
     this.x = 0; this.z = 0;
     this.vx = 0; this.vz = 0;
+    this.spin = 0;
     this.r = BALL_BASE_R;
     this.lastKicker = null;
     if (hooks.onBallReset) hooks.onBallReset();
   }
 };
 
-// 轻量钩子表：解耦 main / ui / network 之间的双向调用
+export const extraBall = {
+  active: false, x: 0, z: 0, vx: 0, vz: 0, spin: 0, r: BALL_BASE_R,
+  lastKicker: null,
+  meshGroup: null, mesh: null, ring: null,
+  deactivate() {
+    this.active = false;
+    this.vx = 0; this.vz = 0; this.spin = 0;
+    if (this.meshGroup) this.meshGroup.visible = false;
+  }
+};
+
+// 轻量钩子表：解耦 main / ui / network / physics 之间的双向调用
 export const hooks = {
   onBallReset: null,
   startMatch: null,
@@ -104,5 +134,8 @@ export const hooks = {
   updateAISummaryLabel: null,
   openAIModal: null,
   clearEntities: null,
-  spawnTeams: null
+  spawnTeams: null,
+  triggerEmote: null,
+  sendLocalEmote: null,
+  skipReplay: null
 };

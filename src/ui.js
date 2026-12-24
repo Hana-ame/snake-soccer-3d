@@ -1,15 +1,15 @@
 // ==================== HUD、菜单交互、AI 编辑器与键鼠/触屏输入 ====================
 import {
   SNAKE_BASE_SPEED, MIN_BOOST_LEN, AI_PRESETS, IQ_LABELS,
-  DEFAULT_CUSTOM_AI_CODE
+  DEFAULT_CUSTOM_AI_CODE, EMOTE_LIST
 } from './config.js';
 import { state, aiConfig, net, defaultNick, keys, inputState, touchJoy, hooks } from './state.js';
 import { sfx } from './audio.js';
-import { camera, renderer, setFieldSize } from './scene.js';
+import { camera, renderer, setFieldSize, setFieldTheme } from './scene.js';
 import { compileCustomAI } from './ai.js';
 import {
-  sendToHost, broadcastToGuests, broadcastLobbyState, hostCreateRoom, guestJoinRoom,
-  openLobbyScreen, leaveLobbyToMenu, hostSwitchPlayerTeam, destroyPeer
+  sendToHost, broadcastToGuests, broadcastLobbyState, openLobbyScreen,
+  hostCreateRoom, guestJoinRoom, leaveLobbyToMenu, hostSwitchPlayerTeam, destroyPeer
 } from './network.js';
 
 export function initUI() {
@@ -40,8 +40,9 @@ export function addFeed(text) {
 export function updateHUD() {
   const mins = Math.floor(Math.max(0, state.timeLeft) / 60);
   const secs = Math.floor(Math.max(0, state.timeLeft) % 60);
-  document.getElementById('timer-display').textContent =
-    `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  document.getElementById('timer-display').textContent = state.suddenDeath
+    ? '🔥 金球加时'
+    : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
   const myCtrl = state.controlMode === 'online' ? net.myId : 'p1';
   const p1 = state.snakes.find(s => s.controller === myCtrl);
@@ -161,6 +162,29 @@ document.querySelectorAll('.lobby-fsize-btn').forEach(btn => {
     if (net.role !== 'host') return;
     setFieldSize(btn.dataset.lfsize);
     broadcastLobbyState();
+  });
+});
+
+document.querySelectorAll('.ftheme-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    setFieldTheme(btn.dataset.ftheme);
+  });
+});
+
+document.querySelectorAll('.lobby-ftheme-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (net.role !== 'host') return;
+    setFieldTheme(btn.dataset.lftheme);
+    broadcastLobbyState();
+  });
+});
+
+document.getElementById('btn-skip-replay').addEventListener('click', () => hooks.skipReplay());
+
+document.querySelectorAll('.emote-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const idx = parseInt(btn.dataset.emote, 10);
+    if (EMOTE_LIST[idx]) hooks.sendLocalEmote(EMOTE_LIST[idx]);
   });
 });
 
@@ -394,6 +418,7 @@ window.addEventListener('resize', () => {
 });
 
 
+// ==================== 4-DIRECTION INPUT HANDLING ====================
 
 window.addEventListener('keydown', e => {
   sfx.init();
@@ -406,7 +431,22 @@ window.addEventListener('keydown', e => {
     else if (state.gameState === 'paused') hooks.resumeGame();
   }
 
-  // Immediate crisp turn on fresh keydown (ignore key-repeat)
+  // Space skips instant replay during goal_pause
+  if (state.gameState === 'goal_pause' && state.replayActive && e.code === 'Space' && !e.repeat) {
+    e.preventDefault();
+    hooks.skipReplay();
+    return;
+  }
+
+  // Quick Emoji Bubble on 1/2/3/4 (Emoji Only!)
+  if ((state.gameState === 'playing' || state.gameState === 'goal_pause') && !e.repeat) {
+    const digitMap = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+    if (digitMap[e.code] !== undefined) {
+      hooks.sendLocalEmote(EMOTE_LIST[digitMap[e.code]]);
+    }
+  }
+
+  // Immediate crisp turn & Shift Tail-Sever on fresh keydown (ignore key-repeat)
   if (state.gameState === 'playing' && !e.repeat) {
     if (state.controlMode === 'online' && net.role === 'guest') {
       let gDir = null;
@@ -415,6 +455,7 @@ window.addEventListener('keydown', e => {
       else if (e.code === 'KeyA' || e.code === 'ArrowLeft') gDir = 2;
       else if (e.code === 'KeyW' || e.code === 'ArrowUp') gDir = 3;
       if (gDir !== null) sendToHost({ t: 'turn', dir: gDir });
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') sendToHost({ t: 'sever' });
     } else {
       hooks.pumpSimulation();
       const myCtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
@@ -425,6 +466,7 @@ window.addEventListener('keydown', e => {
         else if (e.code === 'KeyS' || (allowArrowsP1 && e.code === 'ArrowDown')) p1.requestTurn(1, true);
         else if (e.code === 'KeyA' || (allowArrowsP1 && e.code === 'ArrowLeft')) p1.requestTurn(2, true);
         else if (e.code === 'KeyW' || (allowArrowsP1 && e.code === 'ArrowUp')) p1.requestTurn(3, true);
+        else if (e.code === 'ShiftLeft' || (allowArrowsP1 && e.code === 'ShiftRight')) p1.severTail();
       }
       if (state.controlMode === '2p') {
         const p2 = state.snakes.find(s => s.controller === 'p2');
@@ -433,6 +475,7 @@ window.addEventListener('keydown', e => {
           else if (e.code === 'ArrowDown') p2.requestTurn(1, true);
           else if (e.code === 'ArrowLeft') p2.requestTurn(2, true);
           else if (e.code === 'ArrowUp') p2.requestTurn(3, true);
+          else if (e.code === 'ShiftRight') p2.severTail();
         }
       }
     }

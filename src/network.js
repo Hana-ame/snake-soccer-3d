@@ -1,11 +1,11 @@
 // ==================== PeerJS P2P 多人联机大厅与状态同步 ====================
 import {
-  PEER_PREFIX, FIELD_PRESETS, AI_PRESETS, IQ_LABELS,
+  PEER_PREFIX, FIELD_PRESETS, FIELD_THEMES, AI_PRESETS, IQ_LABELS,
   MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, DIRS
 } from './config.js';
-import { state, net, aiConfig, defaultNick, ball, hooks } from './state.js';
+import { state, net, aiConfig, defaultNick, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
-import { scene, ballGroup, setFieldSize } from './scene.js';
+import { scene, ballGroup, extraBallGroup, setFieldSize, setFieldTheme, updateShrinkVisuals } from './scene.js';
 import { spawnFood, createPoopMesh } from './entities.js';
 
 export function getMyNickname() {
@@ -153,6 +153,13 @@ export function renderLobbyUI() {
       active ? 'bg-amber-500 text-slate-950' : 'bg-white/10 text-slate-300'
     } ${!isHost ? 'opacity-60 cursor-default' : 'hover:bg-white/20'}`;
   });
+  document.querySelectorAll('.lobby-ftheme-btn').forEach(b => {
+    const active = b.dataset.lftheme === state.fieldTheme;
+    b.disabled = !isHost;
+    b.className = `lobby-ftheme-btn px-2 py-1 rounded-lg font-bold transition ${
+      active ? 'bg-emerald-500 text-slate-950' : 'bg-white/10 text-slate-300'
+    } ${!isHost ? 'opacity-60 cursor-default' : 'hover:bg-white/20'}`;
+  });
   document.getElementById('btn-lobby-ai').classList.toggle('hidden', !isHost);
 
   document.getElementById('btn-lobby-start').classList.toggle('hidden', !isHost);
@@ -175,6 +182,7 @@ export function broadcastLobbyState() {
     t: 'lobby',
     teamSize: state.teamSize,
     fieldSizeKey: state.fieldSizeKey,
+    fieldTheme: state.fieldTheme,
     players: net.lobbyPlayers,
     aiConfig: {
       blue: { preset: aiConfig.blue.preset, iq: aiConfig.blue.iq, useCode: aiConfig.blue.useCode },
@@ -327,6 +335,12 @@ export function handleHostMessage(pid, msg) {
   } else if (msg.t === 'turn') {
     const s = state.snakes.find(x => x.controller === pid);
     if (s && s.alive) s.requestTurn(msg.dir, true);
+  } else if (msg.t === 'sever') {
+    const s = state.snakes.find(x => x.controller === pid);
+    if (s && s.alive) s.severTail();
+  } else if (msg.t === 'emote') {
+    const s = state.snakes.find(x => x.controller === pid);
+    if (s) hooks.triggerEmote(s.id, msg.emoji, false);
   } else if (msg.t === 'boost') {
     if (net.guestConns[pid]) net.guestConns[pid].boost = !!msg.on;
   }
@@ -380,6 +394,7 @@ export function handleGuestMessage(msg) {
   } else if (msg.t === 'lobby') {
     state.teamSize = msg.teamSize || 2;
     if (msg.fieldSizeKey && msg.fieldSizeKey !== state.fieldSizeKey) setFieldSize(msg.fieldSizeKey);
+    if (msg.fieldTheme && msg.fieldTheme !== state.fieldTheme) setFieldTheme(msg.fieldTheme);
     net.lobbyPlayers = msg.players || [];
     if (msg.aiConfig) {
       aiConfig.blue = { ...msg.aiConfig.blue };
@@ -389,8 +404,11 @@ export function handleGuestMessage(msg) {
   } else if (msg.t === 'start') {
     state.teamSize = msg.teamSize || 2;
     if (msg.fieldSizeKey && msg.fieldSizeKey !== state.fieldSizeKey) setFieldSize(msg.fieldSizeKey);
+    if (msg.fieldTheme && msg.fieldTheme !== state.fieldTheme) setFieldTheme(msg.fieldTheme);
     net.lobbyPlayers = msg.players || net.lobbyPlayers;
     startGuestMatch();
+  } else if (msg.t === 'emote') {
+    hooks.triggerEmote(msg.id, msg.emoji, false);
   } else if (msg.t === 'feed') {
     hooks.addFeed(msg.msg);
   } else if (msg.t === 'goal') {
@@ -533,3 +551,4 @@ export function applyGuestSnapshot(st) {
 
   hooks.updateHUD();
 }
+

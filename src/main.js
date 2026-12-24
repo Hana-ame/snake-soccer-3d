@@ -2,18 +2,24 @@
 import {
   FIELD_PRESETS, DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT
 } from './config.js';
-import { state, net, ball, hooks } from './state.js';
+import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
-import { scene, camera, renderer, ballGroup, ballMesh, ballRing, updateCamera } from './scene.js';
+import {
+  scene, camera, renderer, ballGroup, ballMesh, ballRing,
+  buildStadium, updateShrinkVisuals, updateCamera
+} from './scene.js';
 import { clearEntities, spawnTeams, spawnFood, spawnPowerup, updateParticles } from './entities.js';
-import { stepBallPhysics, resolveCollisions } from './physics.js';
+import {
+  stepBallPhysics, resolveCollisions, triggerChaosEvent,
+  recordReplayFrame, applyReplayFrame, updateEmotes
+} from './physics.js';
 import { broadcastToGuests, broadcastStateToGuest } from './network.js';
 import { initUI, addFeed, updateHUD } from './ui.js';
 
 export function startMatch() {
   if (state.controlMode === 'online') {
     if (net.role !== 'host') return;
-    broadcastToGuests({ t: 'start', teamSize: state.teamSize, fieldSizeKey: state.fieldSizeKey, players: net.lobbyPlayers });
+    broadcastToGuests({ t: 'start', teamSize: state.teamSize, fieldSizeKey: state.fieldSizeKey, fieldTheme: state.fieldTheme, players: net.lobbyPlayers });
     document.getElementById('lobby-overlay').classList.add('hidden');
     document.getElementById('lobby-overlay').classList.remove('flex');
   }
@@ -23,6 +29,18 @@ export function startMatch() {
   state.scoreRed = 0;
   state.timeLeft = MATCH_DURATION;
   state.giantBallTimer = 0;
+  state.giantGoalTimer = 0;
+  state.doubleBallTimer = 0;
+  state.nextChaosTime = 90;
+  state.suddenDeath = false;
+  state.shrinkInset = 0;
+  if (state.GOAL_HALF_H !== state.baseGoalHalfH) { state.GOAL_HALF_H = state.baseGoalHalfH; buildStadium(); }
+  updateShrinkVisuals();
+  state.replayBuffer = [];
+  state.replayFrames = [];
+  state.replayActive = false;
+  const rb = document.getElementById('replay-badge');
+  if (rb) rb.classList.add('hidden');
   state.freezeTeamTimer = { blue: 0, red: 0 };
   state.stats = { goals: 0, crushes: 0, poops: 0 };
 
@@ -104,14 +122,52 @@ export function endMatch() {
 export function stepSimulation(fixedDt) {
   if (state.gameState === 'playing') {
     if (state.controlMode === 'online' && net.role === 'guest') return;
-    state.timeLeft -= fixedDt;
-    if (state.timeLeft <= 0) {
-      state.timeLeft = 0;
-      updateHUD();
-      endMatch();
-      return;
+    if (!state.suddenDeath) {
+      state.timeLeft -= fixedDt;
+      if (state.nextChaosTime > 0 && state.timeLeft <= state.nextChaosTime) {
+        state.nextChaosTime -= 30;
+        triggerChaosEvent();
+      }
+      if (state.timeLeft <= 0) {
+        state.timeLeft = 0;
+        if (state.scoreBlue === state.scoreRed) {
+          state.suddenDeath = true;
+          state.shrinkInset = 0.5;
+          sfx.play('goal');
+          addFeed('🔥 平局进入【缩圈加时·金球决胜】！下一粒进球直接定胜负！');
+        } else {
+          updateHUD();
+          endMatch();
+          return;
+        }
+      }
+    } else {
+      state.shrinkInset = Math.min(state.HALF_W * 0.40, state.shrinkInset + 1.15 * fixedDt);
+      updateShrinkVisuals();
     }
+
     if (state.giantBallTimer > 0) state.giantBallTimer = Math.max(0, state.giantBallTimer - fixedDt);
+    if (state.doubleBallTimer > 0) {
+      state.doubleBallTimer -= fixedDt;
+      if (state.doubleBallTimer <= 0) { extraBall.deactivate(); addFeed('⚽ 双球时刻结束'); }
+    }
+    if (state.giantGoalTimer > 0) {
+      state.giantGoalTimer -= fixedDt;
+      if (state.giantGoalTimer <= 0) {
+        state.GOAL_HALF_H = state.baseGoalHalfH;
+        buildStadium();
+        addFeed('🥅 球门恢复正常大小');
+      }
+    }
+    for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
+      const blk = state.severedBlocks[i];
+      blk.age += fixedDt;
+      if (blk.safeTimer > 0) blk.safeTimer -= fixedDt;
+      if (blk.age > blk.maxAge) {
+        scene.remove(blk.mesh);
+        state.severedBlocks.splice(i, 1);
+      }
+    }
     if (state.freezeTeamTimer.blue > 0) state.freezeTeamTimer.blue = Math.max(0, state.freezeTeamTimer.blue - fixedDt);
     if (state.freezeTeamTimer.red > 0) state.freezeTeamTimer.red = Math.max(0, state.freezeTeamTimer.red - fixedDt);
 
@@ -130,6 +186,12 @@ export function stepSimulation(fixedDt) {
     stepBallPhysics(fixedDt, true);
     resolveCollisions(fixedDt);
 
+    state.replayRecordAccum += fixedDt;
+    if (state.replayRecordAccum >= 1 / 60) {
+      state.replayRecordAccum = 0;
+      recordReplayFrame();
+    }
+
     if (state.controlMode === 'online' && net.role === 'host' && net.connected) {
       net.syncAccum += fixedDt;
       if (net.syncAccum >= 0.0166) { // 60Hz PeerJS state broadcast
@@ -139,9 +201,22 @@ export function stepSimulation(fixedDt) {
     }
   } else if (state.gameState === 'goal_pause') {
     if (state.controlMode === 'online' && net.role === 'guest') return;
-    stepBallPhysics(fixedDt, false);
+    if (state.replayActive && state.replayFrames.length > 0) {
+      state.replayCursor += fixedDt * 60 * 0.4; // 0.4x slow-motion playback
+      const idx = Math.min(state.replayFrames.length - 1, Math.floor(state.replayCursor));
+      applyReplayFrame(state.replayFrames[idx]);
+      if (state.replayCursor >= state.replayFrames.length - 1) {
+        state.replayActive = false;
+        state.goalPauseTimer = 0.01;
+      }
+    } else {
+      stepBallPhysics(fixedDt, false);
+    }
     state.goalPauseTimer -= fixedDt;
     if (state.goalPauseTimer <= 0) {
+      state.replayActive = false;
+      const rb = document.getElementById('replay-badge');
+      if (rb) rb.classList.add('hidden');
       document.getElementById('center-banner').classList.add('hidden');
       ball.reset();
       state.snakes.forEach(s => s.resetPosition(true));
@@ -260,6 +335,7 @@ export function animate(now) {
     }
   }
 
+  // Animate local player glowing halo pulse & overhead arrow bobbing
   for (const s of state.snakes) {
     if (!s.alive) continue;
     if (s.playerHalo) {
@@ -272,8 +348,19 @@ export function animate(now) {
     }
   }
 
+  for (const bmp of state.bumpers) {
+    if (bmp.flash > 0) {
+      bmp.flash = Math.max(0, bmp.flash - dt);
+      const sc = 1 + bmp.flash * 0.9;
+      bmp.mesh.scale.set(sc, 1, sc);
+    } else {
+      bmp.mesh.scale.set(1, 1, 1);
+    }
+  }
+
   updateParticles(dt);
   updateCamera(dt, elapsed);
+  updateEmotes(dt);
   renderer.render(scene, camera);
 }
 
