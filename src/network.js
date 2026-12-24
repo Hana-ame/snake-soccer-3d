@@ -1,7 +1,7 @@
 // ==================== PeerJS P2P 多人联机大厅与状态同步 ====================
 import {
   PEER_PREFIX, FIELD_PRESETS, AI_PRESETS, IQ_LABELS,
-  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES
+  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, DIRS
 } from './config.js';
 import { state, net, aiConfig, defaultNick, ball, hooks } from './state.js';
 import { sfx } from './audio.js';

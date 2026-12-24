@@ -8,8 +8,8 @@ import { sfx } from './audio.js';
 import { camera, renderer, setFieldSize } from './scene.js';
 import { compileCustomAI } from './ai.js';
 import {
-  sendToHost, broadcastLobbyState, hostCreateRoom, guestJoinRoom,
-  leaveLobbyToMenu, hostSwitchPlayerTeam, destroyPeer
+  sendToHost, broadcastToGuests, broadcastLobbyState, hostCreateRoom, guestJoinRoom,
+  openLobbyScreen, leaveLobbyToMenu, hostSwitchPlayerTeam, destroyPeer
 } from './network.js';
 
 export function initUI() {

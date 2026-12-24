@@ -172,8 +172,8 @@ export function pumpSimulation() {
 
   let steps = 0;
   while (state.simAccumulator >= FIXED_DT && steps < 16) {
-    stepSimulation(FIXED_DT);
     state.simAccumulator -= FIXED_DT;
+    stepSimulation(FIXED_DT);
     steps++;
   }
   if (steps >= 16) state.simAccumulator = 0;

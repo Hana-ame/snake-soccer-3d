@@ -2,7 +2,7 @@
 // 想优化 AI 走位、射门、守门或扩展 ctx 参数给玩家脚本，直接改本文件即可。
 
 import {
-  DIRS, SNAKE_BASE_SPEED, MIN_BOOST_LEN,
+  DIRS, SNAKE_BASE_SPEED, SNAKE_HEAD_R, MIN_BOOST_LEN,
   BALL_LINEAR_DRAG, WALL_RESTITUTION
 } from './config.js';
 import { state, aiConfig, ball } from './state.js';
