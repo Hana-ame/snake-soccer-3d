@@ -1,0 +1,146 @@
+// ==================== 全局运行时状态容器 ====================
+// 所有模块共享可变状态与跨模块钩子，避免循环依赖。
+
+import { FIELD_PRESETS, AI_PRESETS, DEFAULT_CUSTOM_AI_CODE, MATCH_DURATION, BALL_BASE_R } from './config.js';
+
+const initPreset = FIELD_PRESETS.medium;
+
+export const state = {
+  // 动态球场尺寸与主题
+  fieldSizeKey: 'medium',
+  fieldTheme: 'classic',
+  FIELD_W: initPreset.w,
+  FIELD_H: initPreset.h,
+  HALF_W: initPreset.w / 2,
+  HALF_H: initPreset.h / 2,
+  GOAL_HALF_H: initPreset.goalHalfH,
+  baseGoalHalfH: initPreset.goalHalfH,
+  foodInitCount: initPreset.foodInit,
+  foodMaxCount: initPreset.foodMax,
+  bumpers: [],
+  suddenDeath: false,
+  shrinkInset: 0,
+
+  // 比赛模式与流程
+  gameState: 'menu', // 'menu' | 'playing' | 'paused' | 'goal_pause' | 'gameover'
+  controlMode: '1p', // '1p' | '2p' | 'online'
+  teamSize: 2,
+  localSide: 'blue',
+  cameraMode: 'broadcast',
+
+  // AI 编辑器状态
+  aiEditingTeam: 'blue',
+  aiReturnState: 'menu',
+
+  // 比分与计时
+  scoreBlue: 0,
+  scoreRed: 0,
+  timeLeft: MATCH_DURATION,
+  goalPauseTimer: 0,
+  screenShake: 0,
+  giantBallTimer: 0,
+  freezeTeamTimer: { blue: 0, red: 0 },
+  stats: { goals: 0, crushes: 0, poops: 0 },
+
+  // 场景实体数组
+  snakes: [],
+  foods: [],
+  poops: [],
+  powerups: [],
+  particles: [],
+  severedBlocks: [],
+  activeEmotes: [],
+
+  // 中场狂欢事件与慢动作回放
+  nextChaosTime: 90,
+  giantGoalTimer: 0,
+  doubleBallTimer: 0,
+  finalDoubleBallTriggered: false,
+  replayBuffer: [],
+  replayFrames: [],
+  replayRecordAccum: 0,
+  replayActive: false,
+  replayCursor: 0,
+
+  // 刷怪计时
+  foodSpawnTimer: 0,
+  powerupSpawnTimer: 4,
+
+  // 60Hz 模拟循环状态
+  simLastTime: 0,
+  simAccumulator: 0,
+  simIntervalId: null,
+  hudAccum: 0
+};
+
+export const aiConfig = {
+  blue: { preset: 'balanced', ...AI_PRESETS.balanced, useCode: false, code: DEFAULT_CUSTOM_AI_CODE, compiledFn: null, lastError: '' },
+  red:  { preset: 'balanced', ...AI_PRESETS.balanced, useCode: false, code: DEFAULT_CUSTOM_AI_CODE, compiledFn: null, lastError: '' }
+};
+
+export const defaultNick = '玩家' + Math.floor(10 + Math.random() * 89);
+
+export const net = {
+  role: 'none',       // 'none' | 'host' | 'guest'
+  peer: null,
+  hostConn: null,     // guest -> host connection
+  guestConns: {},     // host -> { [playerId]: { conn, boost } }
+  roomCode: '',
+  myId: 'host',
+  lobbyPlayers: [],   // [{ id, name, team: 'blue'|'red', isHost, ready }]
+  connected: false,
+  syncAccum: 0
+};
+
+export const keys = {};
+export const inputState = { p1Boost: false, p2Boost: false };
+export const touchJoy = { active: false, dir: null };
+
+export const ball = {
+  x: 0, z: 0, vx: 0, vz: 0, spin: 0, idleTimer: 0, r: BALL_BASE_R,
+  lastKicker: null,
+  meshGroup: null, mesh: null, ring: null,
+  reset() {
+    this.x = 0; this.z = 0;
+    this.vx = 0; this.vz = 0;
+    this.spin = 0;
+    this.idleTimer = 0;
+    this.r = BALL_BASE_R;
+    this.lastKicker = null;
+    if (hooks.onBallReset) hooks.onBallReset();
+  }
+};
+
+export const extraBall = {
+  active: false, x: 0, z: 0, vx: 0, vz: 0, spin: 0, idleTimer: 0, r: BALL_BASE_R,
+  lastKicker: null,
+  meshGroup: null, mesh: null, ring: null,
+  deactivate() {
+    this.active = false;
+    this.vx = 0; this.vz = 0; this.spin = 0; this.idleTimer = 0;
+    if (this.mesh) this.mesh.visible = true;
+    if (this.ring) { this.ring.material.color.setHex(0xfacc15); this.ring.material.opacity = 0.65; }
+    if (this.meshGroup) this.meshGroup.visible = false;
+  }
+};
+
+// 轻量钩子表：解耦 main / ui / network / physics 之间的双向调用
+export const hooks = {
+  onBallReset: null,
+  startMatch: null,
+  pauseGame: null,
+  resumeGame: null,
+  endMatch: null,
+  pumpSimulation: null,
+  updateHUD: null,
+  addFeed: null,
+  showGoalBanner: null,
+  updateAISummaryLabel: null,
+  openAIModal: null,
+  clearEntities: null,
+  spawnTeams: null,
+  triggerEmote: null,
+  sendLocalEmote: null,
+  skipReplay: null,
+  hideReplayPowerups: null
+};

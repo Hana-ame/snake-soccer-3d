@@ -1,0 +1,18 @@
+[package]
+name = "snake-soccer-3d"
+version = "1.0.0"
+description = "Snake Soccer 3D - 四向长蛇 × 纯物理足球 3D 联机对战"
+authors = ["Snake Soccer 3D"]
+edition = "2021"
+
+[lib]
+name = "snake_soccer_3d_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,56 @@
+name: Build Windows EXE Release (Tauri v2)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'desktop/src-tauri -> target'
+
+      - name: Install dependencies & fetch offline frontend libs
+        run: |
+          npm install
+          npm run prepare:web
+
+      - name: Build Tauri Windows Installer & Publish Release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tagName: v__VERSION__
+          releaseName: 'Snake Soccer 3D v__VERSION__'
+          releaseBody: 'Windows 桌面版安装包（支持与网页版 PeerJS 跨平台联机）。首次联机时若弹出 Windows 防火墙提示，请点击允许。'
+          releaseDraft: false
+          prerelease: false
+
+      - name: Upload standalone portable EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: snake-soccer-3d-windows-portable
+          path: desktop/src-tauri/target/release/snake-soccer-3d.exe

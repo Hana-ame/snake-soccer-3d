@@ -25,3 +25,7 @@
 - `src/network.js`：PeerJS P2P 房间大厅与 60Hz 状态同步。
 - `src/ui.js`：HUD、菜单交互、键鼠/触屏输入。
 - `src/main.js`：比赛主流程与 60Hz 模拟循环。
+
+## 🖥️ Windows 桌面版（Tauri v2）
+- 桌面版工程位于 `desktop/`（不参与 GitHub Pages 网页版发布，网页版仍为仓库根目录）。
+- 打 `v*` 标签或手动触发 `.github/workflows/release-exe.yml` 可构建 Windows 安装包与免安装 EXE，详见 `desktop/README.md`。

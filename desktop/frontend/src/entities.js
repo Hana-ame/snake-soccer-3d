@@ -1,0 +1,872 @@
+// ==================== 游戏实体：3D连续管道蛇（含断尾求生）、食物、大便、道具、粒子 ====================
+import {
+  DIRS, SNAKE_BASE_SPEED, SNAKE_BOOST_SPEED, SNAKE_HEAD_R, SNAKE_BODY_R,
+  RADIAL_SEGS, START_BODY_LEN, MIN_BOOST_LEN, MAX_BODY_LEN,
+  BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES
+} from './config.js';
+import { state, aiConfig, net, inputState, touchJoy, extraBall, hooks } from './state.js';
+import { sfx } from './audio.js';
+import {
+  scene, eyeWhiteGeo, eyePupilGeo, foodGeo, particleGeo,
+  eyeWhiteMat, eyePupilMat, poopMat, poopHighlightMat,
+  contactShadowGeo, contactShadowMat
+} from './scene.js';
+import { computeAI } from './ai.js';
+import { getMyNickname } from './network.js';
+
+// ==================== PARTICLES (Pooled Materials + Hard Cap) ====================
+const particleMatCache = {};
+export function spawnParticles(x, y, z, color, count = 8, speed = 8) {
+  const cap = Math.min(count, 8);
+  let mat = particleMatCache[color];
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color });
+    particleMatCache[color] = mat;
+  }
+  for (let i = 0; i < cap; i++) {
+    if (state.particles.length >= 28) {
+      const old = state.particles.shift();
+      scene.remove(old.mesh);
+    }
+    const m = new THREE.Mesh(particleGeo, mat);
+    m.position.set(x, y, z);
+    const a = Math.random() * Math.PI * 2;
+    const spd = (0.4 + Math.random() * 0.8) * speed;
+    scene.add(m);
+    state.particles.push({
+      mesh: m,
+      vx: Math.cos(a) * spd,
+      vy: 3 + Math.random() * 6,
+      vz: Math.sin(a) * spd,
+      life: 0.38 + Math.random() * 0.3,
+      maxLife: 0.68
+    });
+  }
+}
+
+export function updateParticles(dt) {
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    const p = state.particles[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      scene.remove(p.mesh);
+      state.particles.splice(i, 1);
+      continue;
+    }
+    p.vy -= 18 * dt;
+    p.mesh.position.x += p.vx * dt;
+    p.mesh.position.y = Math.max(0.15, p.mesh.position.y + p.vy * dt);
+    p.mesh.position.z += p.vz * dt;
+    p.mesh.rotation.x += 6 * dt;
+    p.mesh.rotation.y += 5 * dt;
+    const s = Math.max(0.01, p.life / p.maxLife);
+    p.mesh.scale.setScalar(s);
+  }
+}
+
+// ==================== POOP & FOOD & POWERUPS ====================
+export function createPoopMesh() {
+  const g = new THREE.Group();
+  const b1 = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.22, 8, 14), poopMat);
+  b1.rotation.x = Math.PI / 2; b1.position.y = 0.22; b1.castShadow = true;
+  const b2 = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.18, 8, 12), poopHighlightMat);
+  b2.rotation.x = Math.PI / 2; b2.position.y = 0.48; b2.castShadow = true;
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.35, 10), poopMat);
+  tip.position.y = 0.72; tip.castShadow = true;
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.62, 0.78, 18),
+    new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.04;
+
+  g.add(b1, b2, tip, ring);
+  return g;
+}
+
+export function spawnPoop(x, z, ownerId) {
+  if (state.poops.length > 35) {
+    const old = state.poops.shift();
+    scene.remove(old.mesh);
+  }
+  const mesh = createPoopMesh();
+  mesh.position.set(x, 0, z);
+  scene.add(mesh);
+  state.poops.push({ x, z, r: 0.65, mesh, age: 0, maxAge: 18, ownerId });
+  sfx.play('poop');
+  spawnParticles(x, 0.4, z, 0x84cc16, 4, 3);
+}
+
+export function spawnFood(x, z, isGolden = false) {
+  if (state.foods.length >= state.foodMaxCount) return;
+  const fx = x !== undefined ? x : (Math.random() - 0.5) * (state.FIELD_W - 6);
+  const fz = z !== undefined ? z : (Math.random() - 0.5) * (state.FIELD_H - 5);
+  const color = isGolden ? 0xfacc15 : 0x4ade80;
+  const mat = new THREE.MeshLambertMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: isGolden ? 0.55 : 0.35
+  });
+  const mesh = new THREE.Mesh(foodGeo, mat);
+  mesh.position.set(fx, 0.7, fz);
+  mesh.castShadow = true;
+  scene.add(mesh);
+  state.foods.push({ x: fx, z: fz, r: 0.68, mesh, value: isGolden ? 2 : 1, phase: Math.random() * 6.28 });
+}
+
+export function spawnPowerup() {
+  if (state.powerups.length >= 3) return;
+  const spec = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+  const px = (Math.random() - 0.5) * (state.FIELD_W - 12);
+  const pz = (Math.random() - 0.5) * (state.FIELD_H - 8);
+
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.85, 0),
+    new THREE.MeshLambertMaterial({ color: spec.color, emissive: spec.color, emissiveIntensity: 0.55 })
+  );
+  core.castShadow = true;
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.18, 0.08, 8, 24),
+    new THREE.MeshBasicMaterial({ color: spec.color, transparent: true, opacity: 0.8 })
+  );
+  ring.rotation.x = Math.PI / 2;
+  const shadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  shadow.scale.setScalar(1.05);
+  shadow.position.y = -1.07;
+  g.add(core, ring, shadow);
+  g.position.set(px, 1.1, pz);
+  scene.add(g);
+
+  state.powerups.push({ x: px, z: pz, r: 1.15, spec, mesh: g, core, shadow, age: 0, maxAge: 16 });
+}
+
+// ==================== CONTINUOUS 3D TUBE SNAKE CLASS (4-DIRECTION) ====================
+const MAX_TUBE_RINGS = 110;
+const RADIAL_COS = Array.from({ length: RADIAL_SEGS }, (_, j) => Math.cos((j / RADIAL_SEGS) * Math.PI * 2));
+const RADIAL_SIN = Array.from({ length: RADIAL_SEGS }, (_, j) => Math.sin((j / RADIAL_SEGS) * Math.PI * 2));
+
+export class Snake {
+  constructor(opts) {
+    this.id = opts.id;
+    this.name = opts.name;
+    this.team = opts.team;
+    this.controller = opts.controller; // 'p1' | 'p2' | 'ai'
+    this.role = opts.role || 'striker';
+
+    this.primaryHex = this.team === 'blue' ? 0x38bdf8 : 0xf43f5e;
+    this.secondaryHex = this.team === 'blue' ? 0x0369a1 : 0xbe123c;
+    if (this.controller === 'p1') this.primaryHex = 0x0ea5e9;
+    if (this.controller === 'p2') this.primaryHex = 0xfb7185;
+
+    this.cPrimary = new THREE.Color(this.primaryHex);
+    this.cSecondary = new THREE.Color(this.secondaryHex);
+    this.cBoost = new THREE.Color(0xfbbf24);
+
+    this.headMat = new THREE.MeshLambertMaterial({ color: this.primaryHex });
+    this.bodyMat = new THREE.MeshLambertMaterial({
+      vertexColors: true
+    });
+
+    this.group = new THREE.Group();
+    scene.add(this.group);
+
+    // Continuous single-mesh 3D tube body with pre-allocated reusable VBO buffers (zero per-frame GC/VBO leak!)
+    this.bodyGeo = new THREE.BufferGeometry();
+    const maxVerts = MAX_TUBE_RINGS * RADIAL_SEGS + 1;
+    const maxIndices = (MAX_TUBE_RINGS - 1) * RADIAL_SEGS * 6 + RADIAL_SEGS * 3;
+    this._posArr = new Float32Array(maxVerts * 3);
+    this._normArr = new Float32Array(maxVerts * 3);
+    this._colArr = new Float32Array(maxVerts * 3);
+    this._idxArr = new Uint16Array(maxIndices);
+    this._posAttr = new THREE.BufferAttribute(this._posArr, 3);
+    this._normAttr = new THREE.BufferAttribute(this._normArr, 3);
+    this._colAttr = new THREE.BufferAttribute(this._colArr, 3);
+    this._idxAttr = new THREE.BufferAttribute(this._idxArr, 1);
+    this.bodyGeo.setAttribute('position', this._posAttr);
+    this.bodyGeo.setAttribute('normal', this._normAttr);
+    this.bodyGeo.setAttribute('color', this._colAttr);
+    this.bodyGeo.setIndex(this._idxAttr);
+    this.bodyMesh = new THREE.Mesh(this.bodyGeo, this.bodyMat);
+    this.bodyMesh.frustumCulled = false;
+    this.group.add(this.bodyMesh);
+
+    // Smooth organic sculpted head matching exact tube oval cross-section (radX=0.66, radY=0.528)
+    this.headGroup = new THREE.Group();
+    const headSphereGeo = new THREE.SphereGeometry(1, 12, 10);
+    // Seamless neck joint sphere at origin so 90° turns never show a crease or gap
+    const neckJoint = new THREE.Mesh(headSphereGeo, this.headMat);
+    neckJoint.scale.set(SNAKE_BODY_R, SNAKE_BODY_R * 0.80, SNAKE_BODY_R);
+    neckJoint.castShadow = true;
+    // Smooth tapered snout dome flowing seamlessly forward from the neck
+    const headDome = new THREE.Mesh(headSphereGeo, this.headMat);
+    headDome.scale.set(1.02, SNAKE_BODY_R * 0.84, SNAKE_BODY_R * 1.06);
+    headDome.position.set(0.32, 0.01, 0);
+    const headShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+    headShadow.scale.set(1.22, 1, 0.96);
+    headShadow.position.set(0.24, -0.69, 0);
+    this.headGroup.add(neckJoint, headDome, headShadow);
+
+    // Eyes nestled smoothly on upper brow
+    [-0.32, 0.32].forEach(ez => {
+      const ew = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
+      ew.position.set(0.68, 0.30, ez);
+      const ep = new THREE.Mesh(eyePupilGeo, eyePupilMat);
+      ep.position.set(0.83, 0.32, ez * 1.03);
+      this.headGroup.add(ew, ep);
+    });
+
+    // Player indicator: glowing dual ground halo + forward chevron + floating overhead arrow
+    this.playerHalo = null;
+    this.playerArrow = null;
+    if (this.controller !== 'ai') {
+      const isLocalMe = (state.controlMode === 'online' ? this.controller === net.myId : (this.controller === 'p1' || this.controller === 'p2'));
+      const haloColor = isLocalMe
+        ? (this.controller === 'p2' ? 0xfb7185 : 0xfacc15)
+        : (this.team === 'blue' ? 0x38bdf8 : 0xf43f5e);
+
+      this.playerHalo = new THREE.Group();
+      this.playerHalo.position.y = -0.60;
+
+      const innerRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.12, 1.50, 32),
+        new THREE.MeshBasicMaterial({ color: haloColor, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+      );
+      innerRing.rotation.x = -Math.PI / 2;
+
+      const outerAura = new THREE.Mesh(
+        new THREE.RingGeometry(1.50, 2.08, 32),
+        new THREE.MeshBasicMaterial({ color: haloColor, side: THREE.DoubleSide, transparent: true, opacity: 0.30 })
+      );
+      outerAura.rotation.x = -Math.PI / 2;
+
+      // Forward-pointing heading chevron on the ground halo
+      const fwdChevron = new THREE.Mesh(
+        new THREE.ConeGeometry(0.42, 0.85, 3),
+        new THREE.MeshBasicMaterial({ color: haloColor, transparent: true, opacity: 0.95 })
+      );
+      fwdChevron.rotation.z = -Math.PI / 2;
+      fwdChevron.position.set(1.92, 0.04, 0);
+
+      this.playerHalo.add(innerRing, outerAura, fwdChevron);
+      this.headGroup.add(this.playerHalo);
+
+      if (isLocalMe) {
+        // Floating downward-pointing 3D overhead marker arrow
+        this.playerArrow = new THREE.Group();
+        this.playerArrow.position.set(0, 2.85, 0);
+        const arrowMat = new THREE.MeshBasicMaterial({ color: haloColor });
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.95, 4), arrowMat);
+        tip.rotation.x = Math.PI;
+        tip.position.y = -0.35;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.62, 8), arrowMat);
+        shaft.position.y = 0.35;
+        this.playerArrow.add(tip, shaft);
+        this.headGroup.add(this.playerArrow);
+      }
+    }
+
+    this.shieldMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1.48, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, wireframe: true })
+    );
+    this.shieldMesh.visible = false;
+    this.headGroup.add(this.shieldMesh);
+
+    this.group.add(this.headGroup);
+
+    this.spawnPos = opts.spawnPos;
+    this.spawnDir = opts.spawnDir;
+
+    this.alive = true;
+    this.respawnTimer = 0;
+    this.invulnTimer = 0;
+    this.kickImmunity = 0;
+    this.boostPoopTimer = 0;
+    this.severCooldown = 0;
+    this.dashTimer = 0;
+    this.boosting = false;
+    this.buffs = { power: 0, shield: 0, magnet: 0 };
+
+    this.dir = this.spawnDir;
+    this.visualAngle = DIRS[this.dir].angle;
+    this.turnQueue = [];
+    this.turnDistAccum = 1.0;
+    this.aiTurnCooldown = 0;
+    this.aiThinkTimer = Math.random() * 0.08;
+    this.cachedAiBoost = false;
+    this.vx = 0;
+    this.vz = 0;
+
+    this.bodyLength = START_BODY_LEN;
+    this.points = []; // Exact 4-direction polyline: points[0] = head, points[last] = tail
+    this.x = this.spawnPos.x;
+    this.z = this.spawnPos.z;
+
+    this.resetPosition();
+  }
+
+  resetPosition(keepLength = false) {
+    const preservedLen = (keepLength && this.alive) ? Math.max(START_BODY_LEN, this.bodyLength) : START_BODY_LEN;
+    this.alive = true;
+    this.respawnTimer = 0;
+    this.invulnTimer = 1.6;
+    this.kickImmunity = 0;
+    this.boosting = false;
+    this.boostPoopTimer = 0;
+    this.buffs = { power: 0, shield: 0, magnet: 0 };
+    this.bodyLength = preservedLen;
+    this.dir = this.spawnDir;
+    this.visualAngle = DIRS[this.dir].angle;
+    this.turnQueue = [];
+    this.turnDistAccum = 1.0;
+    this.x = this.spawnPos.x;
+    this.z = this.spawnPos.z;
+    this.vx = 0;
+    this.vz = 0;
+
+    // Lay out preserved length behind spawnPos, folding neatly inside pitch bounds if very long
+    const d = DIRS[this.dir];
+    const maxBack = Math.max(1.0, state.HALF_W - 1.6 - Math.abs(this.x));
+    if (this.bodyLength <= maxBack) {
+      this.points = [
+        { x: this.x, z: this.z },
+        { x: this.x - d.x * this.bodyLength, z: this.z - d.z * this.bodyLength }
+      ];
+    } else {
+      const backX = this.x - d.x * maxBack;
+      const rem = this.bodyLength - maxBack;
+      const foldZDir = this.z >= 0 ? -1 : 1;
+      const maxFoldZ = Math.max(1.0, state.HALF_H - 1.6 - Math.abs(this.z) + state.HALF_H - 1.6);
+      const foldLen = Math.min(rem, maxFoldZ);
+      const endZ = Math.max(-state.HALF_H + 1.6, Math.min(state.HALF_H - 1.6, this.z + foldZDir * foldLen));
+      this.points = [
+        { x: this.x, z: this.z },
+        { x: backX, z: this.z },
+        { x: backX, z: endZ }
+      ];
+    }
+    this.rebuildContinuousBody();
+    this.group.visible = true;
+  }
+
+  commitTurnNow(newDir) {
+    this.dir = newDir;
+    this.visualAngle = DIRS[newDir].angle;
+    this.points.unshift({ x: this.x, z: this.z });
+    this.turnDistAccum = 0;
+    this.headGroup.rotation.y = -this.visualAngle;
+  }
+
+  requestTurn(newDir, immediate = false) {
+    if (newDir === null || newDir === undefined) return;
+    // Execute immediately on button-down if no pending turn and not a zero-distance duplicate
+    if (immediate && this.turnQueue.length === 0 && this.turnDistAccum >= 0.01) {
+      if (newDir !== this.dir && newDir !== (this.dir + 2) % 4) {
+        this.commitTurnNow(newDir);
+        return;
+      }
+    }
+    const lastPlanned = this.turnQueue.length > 0 ? this.turnQueue[this.turnQueue.length - 1] : this.dir;
+    // Only 4 cardinal directions, disallow 180-degree reversal relative to last planned direction
+    if (newDir === lastPlanned || newDir === (lastPlanned + 2) % 4) return;
+    if (this.turnQueue.length < 2) {
+      this.turnQueue.push(newDir);
+    } else {
+      this.turnQueue[1] = newDir;
+    }
+  }
+
+  trimPolylineToLength() {
+    let remaining = this.bodyLength;
+    const trimmed = [this.points[0]];
+    for (let i = 1; i < this.points.length; i++) {
+      const a = this.points[i - 1];
+      const b = this.points[i];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (segLen < 1e-6) continue;
+      if (segLen >= remaining) {
+        const t = remaining / segLen;
+        trimmed.push({
+          x: a.x + (b.x - a.x) * t,
+          z: a.z + (b.z - a.z) * t
+        });
+        remaining = 0;
+        break;
+      } else {
+        trimmed.push(b);
+        remaining -= segLen;
+      }
+    }
+    if (trimmed.length < 2) {
+      const d = DIRS[this.dir];
+      trimmed.push({ x: this.x - d.x * 0.4, z: this.z - d.z * 0.4 });
+    }
+    this.points = trimmed;
+  }
+
+  // Build a smooth, seamless continuous 3D tube mesh along the 4-direction polyline
+  rebuildContinuousBody() {
+    // 1. Sample polyline with gentle corner rounding so 90° turns form a clean bent tube
+    const raw = this.points;
+    const spine = [];
+    const cornerRadius = 0.55;
+
+    if (raw.length === 2) {
+      const a = raw[0], b = raw[1];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(2, Math.ceil(len / 0.95));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        spine.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+    } else {
+      spine.push({ x: raw[0].x, z: raw[0].z });
+      for (let i = 1; i < raw.length - 1; i++) {
+        const prev = raw[i - 1];
+        const curr = raw[i];
+        const next = raw[i + 1];
+        const d1 = Math.hypot(curr.x - prev.x, curr.z - prev.z);
+        const d2 = Math.hypot(next.x - curr.x, next.z - curr.z);
+        const r = Math.min(cornerRadius, d1 * 0.45, d2 * 0.45);
+
+        if (r > 0.05) {
+          const pIn = {
+            x: curr.x - ((curr.x - prev.x) / d1) * r,
+            z: curr.z - ((curr.z - prev.z) / d1) * r
+          };
+          const pOut = {
+            x: curr.x + ((next.x - curr.x) / d2) * r,
+            z: curr.z + ((next.z - curr.z) / d2) * r
+          };
+          // Subdivide straight section into pIn
+          const last = spine[spine.length - 1];
+          const segD = Math.hypot(pIn.x - last.x, pIn.z - last.z);
+          const sub = Math.max(1, Math.ceil(segD / 0.95));
+          for (let s = 1; s <= sub; s++) {
+            const t = s / sub;
+            spine.push({ x: last.x + (pIn.x - last.x) * t, z: last.z + (pIn.z - last.z) * t });
+          }
+          // Quadratic Bezier round corner (3 steps)
+          for (let s = 1; s <= 3; s++) {
+            const t = s / 3;
+            const omt = 1 - t;
+            spine.push({
+              x: omt * omt * pIn.x + 2 * omt * t * curr.x + t * t * pOut.x,
+              z: omt * omt * pIn.z + 2 * omt * t * curr.z + t * t * pOut.z
+            });
+          }
+        } else {
+          spine.push({ x: curr.x, z: curr.z });
+        }
+      }
+      const lastRaw = raw[raw.length - 1];
+      const lastSpine = spine[spine.length - 1];
+      const tailD = Math.hypot(lastRaw.x - lastSpine.x, lastRaw.z - lastSpine.z);
+      const tailSub = Math.max(1, Math.ceil(tailD / 0.95));
+      for (let s = 1; s <= tailSub; s++) {
+        const t = s / tailSub;
+        spine.push({ x: lastSpine.x + (lastRaw.x - lastSpine.x) * t, z: lastSpine.z + (lastRaw.z - lastSpine.z) * t });
+      }
+    }
+
+    // Compute cumulative arc length along spine
+    const arc = [0];
+    for (let i = 1; i < spine.length; i++) {
+      arc.push(arc[i - 1] + Math.hypot(spine[i].x - spine[i - 1].x, spine[i].z - spine[i - 1].z));
+    }
+    const totalArc = Math.max(0.01, arc[arc.length - 1]);
+
+    // 2. Sweep continuous cross-section rings IN-PLACE into pre-allocated VBOs (zero allocation, zero GC!)
+    const numRings = Math.min(spine.length, MAX_TUBE_RINGS);
+    const positions = this._posArr;
+    const normals = this._normArr;
+    const colors = this._colArr;
+    const indices = this._idxArr;
+
+    if (!this._cTmp) this._cTmp = new THREE.Color();
+    const cTmp = this._cTmp;
+
+    for (let i = 0; i < numRings; i++) {
+      const p = spine[i];
+      let tx, tz;
+      if (i === 0) {
+        tx = spine[1].x - spine[0].x;
+        tz = spine[1].z - spine[0].z;
+      } else if (i === numRings - 1) {
+        tx = spine[i].x - spine[i - 1].x;
+        tz = spine[i].z - spine[i - 1].z;
+      } else {
+        tx = spine[i + 1].x - spine[i - 1].x;
+        tz = spine[i + 1].z - spine[i - 1].z;
+      }
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen; tz /= tLen;
+      const rx = -tz;
+      const rz = tx;
+
+      const frac = arc[i] / totalArc;
+      const taper = frac > 0.72 ? 1 - ((frac - 0.72) / 0.28) * 0.58 : 1.0;
+      const radX = SNAKE_BODY_R * taper;
+      const radY = SNAKE_BODY_R * 0.80 * taper;
+      const centerY = radY + 0.04;
+
+      if (this.boosting) {
+        const pulse = 0.5 + 0.5 * Math.sin(arc[i] * 2.4);
+        cTmp.copy(this.cBoost).lerp(this.cPrimary, pulse * 0.35);
+      } else {
+        const stripe = Math.floor(arc[i] / 1.15) % 2 === 0;
+        cTmp.copy(stripe ? this.cPrimary : this.cSecondary);
+      }
+
+      for (let j = 0; j < RADIAL_SEGS; j++) {
+        const cosT = RADIAL_COS[j];
+        const sinT = RADIAL_SIN[j];
+        const idx = (i * RADIAL_SEGS + j) * 3;
+        positions[idx] = p.x + rx * cosT * radX;
+        positions[idx + 1] = Math.max(0.03, centerY + sinT * radY);
+        positions[idx + 2] = p.z + rz * cosT * radX;
+
+        normals[idx] = rx * cosT;
+        normals[idx + 1] = sinT;
+        normals[idx + 2] = rz * cosT;
+
+        colors[idx] = cTmp.r;
+        colors[idx + 1] = cTmp.g;
+        colors[idx + 2] = cTmp.b;
+      }
+    }
+
+    // Tail cap tip vertex
+    const tailP = spine[numRings - 1];
+    const tipIdx = numRings * RADIAL_SEGS;
+    positions[tipIdx * 3] = tailP.x;
+    positions[tipIdx * 3 + 1] = 0.26;
+    positions[tipIdx * 3 + 2] = tailP.z;
+    normals[tipIdx * 3] = 0;
+    normals[tipIdx * 3 + 1] = 1;
+    normals[tipIdx * 3 + 2] = 0;
+    colors[tipIdx * 3] = this.cSecondary.r;
+    colors[tipIdx * 3 + 1] = this.cSecondary.g;
+    colors[tipIdx * 3 + 2] = this.cSecondary.b;
+
+    let ptr = 0;
+    for (let i = 0; i < numRings - 1; i++) {
+      const rowA = i * RADIAL_SEGS;
+      const rowB = (i + 1) * RADIAL_SEGS;
+      for (let j = 0; j < RADIAL_SEGS; j++) {
+        const jNext = (j + 1) % RADIAL_SEGS;
+        indices[ptr++] = rowA + j;
+        indices[ptr++] = rowB + j;
+        indices[ptr++] = rowB + jNext;
+        indices[ptr++] = rowA + j;
+        indices[ptr++] = rowB + jNext;
+        indices[ptr++] = rowA + jNext;
+      }
+    }
+
+    const lastRow = (numRings - 1) * RADIAL_SEGS;
+    for (let j = 0; j < RADIAL_SEGS; j++) {
+      const jNext = (j + 1) % RADIAL_SEGS;
+      indices[ptr++] = lastRow + j;
+      indices[ptr++] = tipIdx;
+      indices[ptr++] = lastRow + jNext;
+    }
+
+    this._posAttr.needsUpdate = true;
+    this._normAttr.needsUpdate = true;
+    this._colAttr.needsUpdate = true;
+    this._idxAttr.needsUpdate = true;
+    this.bodyGeo.setDrawRange(0, ptr);
+
+    // Update head transform (exact same centerY as tube ring i=0 for seamless join)
+    const headCenterY = SNAKE_BODY_R * 0.80 + 0.04;
+    this.headGroup.position.set(this.x, headCenterY, this.z);
+    this.headGroup.rotation.y = -this.visualAngle;
+    this.headMat.color.copy(this.boosting ? this.cBoost : this.cPrimary);
+    this.shieldMesh.visible = this.buffs.shield > 0;
+  }
+
+  grow(amount = 1.6) {
+    this.bodyLength = Math.min(MAX_BODY_LEN, this.bodyLength + amount);
+  }
+
+  severTail() {
+    if (!this.alive || this.bodyLength < 5.0 || this.severCooldown > 0) return false;
+    const keepLen = Math.max(START_BODY_LEN, this.bodyLength * 0.5);
+    // Sample obstacle blocks along the severed back half of the polyline
+    let acc = 0;
+    let nextDrop = keepLen + 0.6;
+    const blkGeo = new THREE.BoxGeometry(1.12, 0.92, 1.12);
+    for (let i = 0; i < this.points.length - 1; i++) {
+      const a = this.points[i], b = this.points[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (segLen < 1e-5) continue;
+      while (nextDrop <= acc + segLen) {
+        const t = (nextDrop - acc) / segLen;
+        const bx = a.x + (b.x - a.x) * t;
+        const bz = a.z + (b.z - a.z) * t;
+        const blkMat = new THREE.MeshLambertMaterial({
+          color: this.primaryHex,
+          emissive: this.primaryHex,
+          emissiveIntensity: 0.25
+        });
+        const mesh = new THREE.Mesh(blkGeo, blkMat);
+        mesh.position.set(bx, 0.50, bz);
+        mesh.rotation.y = Math.random() * 0.6;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        scene.add(mesh);
+        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, mesh, age: 0, maxAge: 14, ownerId: this.id, safeTimer: 0.65 });
+        nextDrop += 1.25;
+      }
+      acc += segLen;
+    }
+    this.bodyLength = keepLen;
+    this.trimPolylineToLength();
+    this.invulnTimer = Math.max(this.invulnTimer, 0.55);
+    this.dashTimer = 0.55;
+    this.severCooldown = 6.0;
+    sfx.play('powerup');
+    spawnParticles(this.x, 1.0, this.z, 0xfacc15, 12, 9);
+    hooks.addFeed(`✂️ ${this.name} 断尾求生！留下路障并获得爆发冲刺`);
+    return true;
+  }
+
+  getTailPos() {
+    return this.points[this.points.length - 1] || { x: this.x, z: this.z };
+  }
+
+  die(reasonText, statKey) {
+    if (!this.alive) return;
+    if (this.buffs.shield > 0) {
+      this.buffs.shield = 0;
+      this.invulnTimer = 1.0;
+      spawnParticles(this.x, 1.0, this.z, 0x38bdf8, 16, 10);
+      sfx.play('bounce');
+      hooks.addFeed(`🛡️ ${this.name} 护盾抵消致命一击!`);
+      return;
+    }
+
+    this.alive = false;
+    this.respawnTimer = 2.6;
+    this.group.visible = false;
+    sfx.play('die');
+    state.screenShake = Math.max(state.screenShake, 0.35);
+
+    spawnParticles(this.x, 1.0, this.z, this.primaryHex, 18, 11);
+    const tail = this.getTailPos();
+    spawnFood(this.x, this.z, false);
+    if (this.bodyLength > 4.5) {
+      spawnFood((this.x + tail.x) * 0.5, (this.z + tail.z) * 0.5, false);
+    }
+
+    if (statKey && state.stats[statKey] !== undefined) state.stats[statKey]++;
+    hooks.addFeed(reasonText);
+  }
+
+  update(dt) {
+    if (!this.alive) {
+      this.respawnTimer -= dt;
+      if (this.respawnTimer <= 0) {
+        this.resetPosition();
+        spawnParticles(this.x, 1, this.z, this.primaryHex, 10, 6);
+      }
+      return;
+    }
+
+    if (this.invulnTimer > 0) this.invulnTimer -= dt;
+    if (this.kickImmunity > 0) this.kickImmunity -= dt;
+    if (this.aiTurnCooldown > 0) this.aiTurnCooldown -= dt;
+    if (this.aiThinkTimer > 0) this.aiThinkTimer -= dt;
+    if (this.severCooldown > 0) this.severCooldown -= dt;
+    if (this.dashTimer > 0) this.dashTimer -= dt;
+
+    for (const k of ['power', 'shield', 'magnet']) {
+      if (this.buffs[k] > 0) this.buffs[k] = Math.max(0, this.buffs[k] - dt);
+    }
+
+    this.group.visible = this.invulnTimer <= 0 || Math.floor(this.invulnTimer * 14) % 2 === 0;
+
+    // Determine boost intent & AI 4-direction steering (supports local p1/p2 & online multi-player IDs)
+    let wantsBoost = false;
+    if (this.controller === 'p1' || this.controller === 'host') {
+      wantsBoost = inputState.p1Boost;
+      if (touchJoy.active && touchJoy.dir !== null) {
+        this.turnQueue.length = 0;
+        this.requestTurn(touchJoy.dir, true);
+      }
+    } else if (this.controller === 'p2') {
+      wantsBoost = inputState.p2Boost;
+    } else if (this.controller !== 'ai') {
+      wantsBoost = !!(net.guestConns[this.controller] && net.guestConns[this.controller].boost);
+    } else {
+      // Throttle AI thinking to ~30Hz so 60Hz physics stays ultra-fast with zero frame drops
+      if (this.aiThinkTimer <= 0) {
+        this.aiThinkTimer = 0.083;
+        const ai = computeAI(this);
+        const cfg = aiConfig[this.team];
+        const baseCd = cfg.iq === 1 ? 0.28 : cfg.iq === 2 ? 0.16 : cfg.iq === 3 ? 0.09 : 0.045;
+        if (ai.dir !== null && (ai.urgent || this.aiTurnCooldown <= 0)) {
+          this.turnQueue.length = 0;
+          this.requestTurn(ai.dir);
+          if (ai.dir !== this.dir) this.aiTurnCooldown = ai.urgent ? Math.min(0.045, baseCd) : baseCd;
+        }
+        this.cachedAiBoost = !!ai.boost;
+      }
+      wantsBoost = this.cachedAiBoost;
+    }
+
+    // Commit queued 90° turn immediately (0.04u guard only prevents zero-length degenerate corners on rapid double-taps)
+    const minTurnDist = this.controller === 'ai' ? 0.25 : 0.01;
+    if (this.turnQueue.length > 0 && this.turnDistAccum >= minTurnDist) {
+      const nextDir = this.turnQueue.shift();
+      if (nextDir !== this.dir && nextDir !== (this.dir + 2) % 4) {
+        this.commitTurnNow(nextDir);
+      }
+    }
+
+    // Short snakes CANNOT boost; boosting continuously consumes bodyLength + drops poop
+    const canBoost = this.bodyLength > MIN_BOOST_LEN;
+    this.boosting = wantsBoost && canBoost;
+
+    if (this.boosting) {
+      this.bodyLength = Math.max(MIN_BOOST_LEN, this.bodyLength - BOOST_SHRINK_RATE * dt);
+      this.boostPoopTimer += dt;
+      if (this.boostPoopTimer >= POOP_INTERVAL) {
+        this.boostPoopTimer = 0;
+        const tail = this.getTailPos();
+        spawnPoop(
+          Math.max(-state.HALF_W + 1.2, Math.min(state.HALF_W - 1.2, tail.x)),
+          Math.max(-state.HALF_H + 1.2, Math.min(state.HALF_H - 1.2, tail.z)),
+          this.id
+        );
+      }
+      if (this.bodyLength <= MIN_BOOST_LEN) {
+        this.boosting = false;
+      }
+    } else {
+      this.boostPoopTimer = Math.max(0, this.boostPoopTimer - dt * 0.5);
+    }
+
+    // Move strictly along current cardinal direction — balanced diminishing-returns length speed bonus
+    const frozen = state.freezeTeamTimer[this.team] > 0;
+    const lengthSpeedBonus = Math.min(5.2, Math.sqrt(Math.max(0, this.bodyLength - START_BODY_LEN)) * 1.15);
+    let speed = (this.boosting ? SNAKE_BOOST_SPEED : SNAKE_BASE_SPEED) + lengthSpeedBonus;
+    if (this.dashTimer > 0) speed *= 1.45;
+    if (frozen) speed *= 0.62;
+    this.currentSpeed = speed;
+
+    const d = DIRS[this.dir];
+    const pad = SNAKE_HEAD_R + 0.15;
+    const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
+    const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
+    let nextX = Math.max(-boundW + pad, Math.min(boundW - pad, this.x + d.x * speed * dt));
+    let nextZ = Math.max(-boundH + pad, Math.min(boundH - pad, this.z + d.z * speed * dt));
+
+    // Keep snakes out of pinball bumper pillars
+    for (const bmp of state.bumpers) {
+      const dx = nextX - bmp.x, dz = nextZ - bmp.z;
+      const dist = Math.hypot(dx, dz);
+      const minD = bmp.r + SNAKE_HEAD_R + 0.08;
+      if (dist < minD && dist > 1e-5) {
+        nextX = bmp.x + (dx / dist) * minD;
+        nextZ = bmp.z + (dz / dist) * minD;
+      }
+    }
+
+    const moved = Math.hypot(nextX - this.x, nextZ - this.z);
+    this.vx = dt > 1e-5 ? (nextX - this.x) / dt : 0;
+    this.vz = dt > 1e-5 ? (nextZ - this.z) / dt : 0;
+    this.x = nextX;
+    this.z = nextZ;
+
+    if (moved > 1e-5) {
+      this.turnDistAccum += moved;
+      this.points[0] = { x: this.x, z: this.z };
+    } else {
+      // Blocked by wall: allow instant perpendicular turn
+      this.turnDistAccum = 1.0;
+    }
+
+    this.visualAngle = DIRS[this.dir].angle;
+    this.trimPolylineToLength();
+  }
+
+  destroy() {
+    this.bodyGeo.dispose();
+    scene.remove(this.group);
+  }
+}
+
+
+export function clearEntities() {
+  state.snakes.forEach(s => s.destroy()); state.snakes = [];
+  state.foods.forEach(f => scene.remove(f.mesh)); state.foods = [];
+  state.poops.forEach(p => scene.remove(p.mesh)); state.poops = [];
+  state.powerups.forEach(pu => scene.remove(pu.mesh)); state.powerups = [];
+  state.particles.forEach(p => scene.remove(p.mesh)); state.particles = [];
+  state.severedBlocks.forEach(b => scene.remove(b.mesh)); state.severedBlocks = [];
+  state.activeEmotes.forEach(e => e.el.remove()); state.activeEmotes = [];
+  if (hooks.hideReplayPowerups) hooks.hideReplayPowerups();
+  extraBall.deactivate();
+}
+
+export function spawnTeams() {
+  state.snakes.forEach(s => s.destroy());
+  state.snakes = [];
+
+  const zOffsets = state.teamSize === 1 ? [0] : state.teamSize === 2 ? [-state.HALF_H * 0.34, state.HALF_H * 0.34] : [-state.HALF_H * 0.50, 0, state.HALF_H * 0.50];
+  const spawnXBase = state.HALF_W * 0.48;
+  const spawnXStep = state.HALF_W * 0.11;
+  const blueLobby = state.controlMode === 'online' ? net.lobbyPlayers.filter(p => p.team === 'blue') : [];
+  const redLobby = state.controlMode === 'online' ? net.lobbyPlayers.filter(p => p.team === 'red') : [];
+  const myNick = getMyNickname();
+
+  for (let i = 0; i < state.teamSize; i++) {
+    let ctrl = 'ai';
+    let name = `蓝AI-${i + 1}`;
+    if (state.controlMode === 'online') {
+      if (blueLobby[i]) { ctrl = blueLobby[i].id; name = blueLobby[i].name; }
+    } else if (state.controlMode === '2p') {
+      if (i === 0) { ctrl = 'p1'; name = myNick || '蓝1P'; }
+    } else {
+      if (i === 0 && state.localSide === 'blue') { ctrl = 'p1'; name = myNick || '蓝1P'; }
+    }
+    state.snakes.push(new Snake({
+      id: `blue_${i}`,
+      name,
+      team: 'blue',
+      controller: ctrl,
+      role: i === state.teamSize - 1 && state.teamSize > 1 ? 'defender' : 'striker',
+      spawnPos: { x: -spawnXBase - (i % 2) * spawnXStep, z: zOffsets[i] },
+      spawnDir: 0
+    }));
+  }
+
+  for (let i = 0; i < state.teamSize; i++) {
+    let ctrl = 'ai';
+    let name = `红AI-${i + 1}`;
+    if (state.controlMode === 'online') {
+      if (redLobby[i]) { ctrl = redLobby[i].id; name = redLobby[i].name; }
+    } else if (state.controlMode === '2p') {
+      if (i === 0) { ctrl = 'p2'; name = '红2P'; }
+    } else {
+      if (i === 0 && state.localSide === 'red') { ctrl = 'p1'; name = myNick || '红1P'; }
+    }
+    state.snakes.push(new Snake({
+      id: `red_${i}`,
+      name,
+      team: 'red',
+      controller: ctrl,
+      role: i === state.teamSize - 1 && state.teamSize > 1 ? 'defender' : 'striker',
+      spawnPos: { x: spawnXBase + (i % 2) * spawnXStep, z: zOffsets[i] },
+      spawnDir: 2
+    }));
+  }
+}
+
+
+hooks.clearEntities = clearEntities;
+hooks.spawnTeams = spawnTeams;
