@@ -9,7 +9,7 @@
   "scope": "./",
   "display": "standalone",
   "display_override": ["standalone", "fullscreen", "minimal-ui"],
-  "orientation": "any",
+  "orientation": "landscape",
   "background_color": "#0b1320",
   "theme_color": "#0b1320",
   "categories": ["games", "sports"],

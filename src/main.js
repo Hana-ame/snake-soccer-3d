@@ -16,6 +16,7 @@ import {
 import { broadcastToGuests, broadcastStateToGuest } from './network.js';
 import { initUI, addFeed, updateHUD } from './ui.js';
 import { initPWA } from './pwa.js';
+import { initMobile } from './mobile.js';
 
 export function startMatch() {
   if (state.controlMode === 'online') {
@@ -395,5 +396,6 @@ hooks.resumeGame = resumeGame;
 hooks.endMatch = endMatch;
 hooks.pumpSimulation = pumpSimulation;
 
+initMobile();
 initUI();
 initPWA();
