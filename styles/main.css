@@ -73,42 +73,59 @@
       font-weight: 800;
     }
 
-    /* =====================================================================
-       手机适配（<html> 上的 .phone / .portrait / .landscape 由 src/mobile.js 标记）
-       1) 手机上 10/11/12px 的 Tailwind 小字统一抬一档，保证可读
-       2) 横屏手机：HUD 压成一条紧凑顶栏；主菜单改双栏，开始按钮一屏可见
-       3) 竖屏手机：HUD 自动折成两行不溢出；横屏引导层 #rotate-overlay 由 JS 控制显隐
-       注意：Tailwind Play CDN 运行时才注入样式，且 sm: 前缀的桌面规则在
-             横屏手机（宽 ≥640px）同样生效，所以这里都用更高优先级的选择器覆盖。
+
+/* =====================================================================
+       手机适配（<html> 上的 .phone / .landscape / .rotate90 / .ew-lt* 由 src/mobile.js 标记）
+       1) 自动横屏：手机竖握打开即 .rotate90 把整页顺时针旋转 90°（伪横屏，不依赖系统旋转权限、无引导层）；
+          首次触摸时 mobile.js 再静默 requestFullscreen + screen.orientation.lock('landscape') 切原生横屏
+       2) 字号：手机（逻辑视口高只有 360~430px）整屏字号/留白比桌面整体收紧（比桌面小 20%~35%），
+          HUD 压成约 32px 细顶栏，把屏幕让给球场
+       3) 主菜单双栏一屏可见「开始比赛」；窄横屏整卡等比 zoom 缩小
+       注意：Tailwind Play CDN 运行时才注入样式，且 sm: 前缀的桌面规则在物理宽 ≥640 才会生效，
+             所以这里都用 html.phone.* 的高优先级选择器覆盖；有效宽度断点用 .ew-lt* 类（JS 按逻辑宽度切）。
        ===================================================================== */
     html, body { overscroll-behavior: none; }
     html.phone { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
-    /* ---- 1. 手机端最小可读字号 ---- */
-    html.phone [class~="text-[10px]"] { font-size: 11.5px; line-height: 1.35; }
-    html.phone [class~="text-[11px]"] { font-size: 12.5px; line-height: 1.4; }
-    html.phone [class~="text-xs"] { font-size: 13.5px; line-height: 1.4; }
-    /* 主菜单顶部那条小徽标：长句不折行，保持一整条 */
-    html.phone #menu-header > div:first-child {
-      font-size: 12px;
-      white-space: nowrap;
-      max-width: 100%;
+    /* ---- 1. 自动横屏（rotate90 伪横屏）：逻辑视口 = 物理高度 × 物理宽度 ---- */
+    html.phone.rotate90 { width: 100%; height: 100%; overflow: hidden; background: #0b1320; }
+    html.phone.rotate90 body {
+      position: fixed;
+      top: 0;
+      left: var(--rl-h, 0px);
+      width: var(--rl-w, 100vh);
+      height: var(--rl-h, 100vw);
+      margin: 0;
+      transform-origin: 0 0;
+      transform: rotate(90deg);
       overflow: hidden;
-      text-overflow: ellipsis;
-      display: inline-flex;
+      touch-action: none;
     }
 
-    /* ---- 2. 安全区（刘海屏 / 挖孔屏，viewport-fit=cover） ---- */
+    /* ---- 2. 安全区（viewport-fit=cover）：rotate90 后逻辑边 ↔ 物理边对调 ----
+       顺时针转 90°：逻辑上边=物理右边，逻辑右边=物理下边，逻辑下边=物理左边，逻辑左边=物理上边 */
+    html.phone {
+      --sat: env(safe-area-inset-top);
+      --sar: env(safe-area-inset-right);
+      --sab: env(safe-area-inset-bottom);
+      --sal: env(safe-area-inset-left);
+    }
+    html.phone.rotate90 {
+      --sat: env(safe-area-inset-right);
+      --sar: env(safe-area-inset-bottom);
+      --sab: env(safe-area-inset-left);
+      --sal: env(safe-area-inset-top);
+    }
     html.phone #hud {
-      padding-top: max(5px, env(safe-area-inset-top));
-      padding-right: max(8px, env(safe-area-inset-right));
-      padding-bottom: 4px;
-      padding-left: max(8px, env(safe-area-inset-left));
+      padding-top: max(3px, var(--sat));
+      padding-right: max(6px, var(--sar));
+      padding-bottom: 2px;
+      padding-left: max(6px, var(--sal));
     }
     html.phone #touch-controls {
-      left: max(14px, env(safe-area-inset-left));
-      right: max(14px, env(safe-area-inset-right));
-      bottom: max(12px, env(safe-area-inset-bottom));
+      left: max(10px, var(--sal));
+      right: max(10px, var(--sar));
+      bottom: max(8px, var(--sab));
     }
     html.phone #menu-overlay,
     html.phone #lobby-overlay,
@@ -116,194 +133,157 @@
     html.phone #gameover-overlay,
     html.phone #ai-overlay,
     html.phone #install-overlay {
-      padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+      padding: max(4px, var(--sat)) max(8px, var(--sar)) max(4px, var(--sab)) max(8px, var(--sal));
     }
 
-    /* ---- 3. 横屏手机：紧凑顶栏 HUD（不再套用 30px 比分 / 78px 高的桌面式记分牌） ---- */
-    html.phone.landscape #hud { gap: 2px; }
-    html.phone.landscape #hud > div:first-child { gap: 6px; }
+    /* ---- 3. 横屏手机 HUD：细顶栏 + 小字号（整条 ~32px；桌面原版 ~134px） ---- */
+    html.phone.landscape #hud { gap: 1px; }
+    html.phone.landscape #hud > div:first-child { gap: 4px; }
     html.phone.landscape #hud-info { min-width: 0; overflow: hidden; flex-shrink: 1; }
     html.phone.landscape #hud-info .glass {
-      padding: 4px 10px;
-      gap: 6px;
-      font-size: 12.5px;
-      border-radius: 12px;
+      padding: 2px 6px;
+      gap: 4px;
+      font-size: 9.5px;
+      border-radius: 8px;
       white-space: nowrap;
     }
-    /* 横屏宽度有限：左上的长度数字和分隔符省掉，只留「可加速 / 短身不可加速」状态；再窄则整块隐藏 */
+    /* 横屏宽度有限：长度数字与分隔符省掉，只留「可加速 / 短身不可加速」状态；逻辑宽 <760 整块隐藏 */
     html.phone.landscape #hud-info .glass > span:nth-child(2),
     html.phone.landscape #hud-info .glass > span:nth-child(3) { display: none; }
-    @media (max-width: 759px) {
-      html.phone.landscape #hud-info { display: none; }
-    }
-    html.phone.landscape #hud-scoreboard { padding: 3px 12px; gap: 10px; border-radius: 14px; flex-shrink: 0; }
-    html.phone.landscape #hud-scoreboard > div:nth-child(2) { padding-left: 8px; padding-right: 8px; }
-    html.phone.landscape .score-team-label { font-size: 13px; white-space: nowrap; }
+    html.phone.landscape.ew-lt760 #hud-info { display: none; }
+    html.phone.landscape #hud-scoreboard { padding: 2px 8px; gap: 6px; border-radius: 11px; flex-shrink: 0; }
+    html.phone.landscape #hud-scoreboard > div:nth-child(2) { padding-left: 5px; padding-right: 5px; }
+    html.phone.landscape #hud-scoreboard > div { gap: 4px; }
+    html.phone.landscape #hud-scoreboard .w-3 { width: 6px; height: 6px; }
+    html.phone.landscape .score-team-label { font-size: 9px; line-height: 1; white-space: nowrap; }
     html.phone.landscape #score-blue,
-    html.phone.landscape #score-red { font-size: 26px; line-height: 1.05; }
-    html.phone.landscape #timer-display { font-size: 18px; line-height: 1; }
-    html.phone.landscape #mode-badge { font-size: 11px; line-height: 1.25; margin-top: 1px; white-space: nowrap; }
-    html.phone.landscape #hud-buttons { gap: 4px; flex-shrink: 0; }
-    html.phone.landscape #hud-buttons button { padding: 5px 8px; font-size: 13px; border-radius: 11px; white-space: nowrap; }
-    html.phone.landscape #powerup-bar { gap: 4px; min-height: 0; }
-    html.phone.landscape #powerup-bar span { font-size: 12px; padding: 1px 8px; }
-    html.phone.landscape #event-feed { top: 54px; right: max(8px, env(safe-area-inset-right)); max-width: 240px; gap: 3px; }
-    html.phone.landscape #event-feed .feed-item { font-size: 13px; padding: 2px 9px; }
-    html.phone.landscape #replay-badge { top: 54px; padding: 6px 12px; }
-    html.phone.landscape #replay-badge span { font-size: 13px; }
-    html.phone.landscape #center-banner-card { padding: 12px 22px; }
-    html.phone.landscape #banner-title { font-size: 36px; }
-    html.phone.landscape #banner-sub { font-size: 14px; }
+    html.phone.landscape #score-red { font-size: 17px; line-height: 1; min-width: 1.2ch; }
+    html.phone.landscape #timer-display { font-size: 11.5px; line-height: 1; }
+    html.phone.landscape #mode-badge { font-size: 8.5px; line-height: 1.2; margin-top: 0; white-space: nowrap; }
+    html.phone.landscape #hud-buttons { gap: 2px; flex-shrink: 0; }
+    html.phone.landscape #hud-buttons button { padding: 3px 5px; font-size: 9.5px; line-height: 1.2; border-radius: 7px; white-space: nowrap; }
+    html.phone.landscape #powerup-bar { gap: 3px; min-height: 0; }
+    html.phone.landscape #powerup-bar span { font-size: 9px; padding: 0 5px; }
+    html.phone.landscape #event-feed { top: 34px; right: max(6px, var(--sar)); max-width: 180px; gap: 2px; }
+    html.phone.landscape #event-feed .feed-item { font-size: 10px; padding: 1px 6px; border-radius: 8px; }
+    html.phone.landscape #replay-badge { top: 34px; padding: 3px 8px; gap: 6px; border-radius: 10px; }
+    html.phone.landscape #replay-badge span { font-size: 10px; }
+    html.phone.landscape #replay-badge button { font-size: 9.5px; padding: 1px 6px; }
+    html.phone.landscape #center-banner-card { padding: 6px 14px; border-radius: 16px; }
+    html.phone.landscape #banner-title { font-size: 22px; }
+    html.phone.landscape #banner-sub { font-size: 10.5px; margin-top: 2px; }
 
-    /* 横屏手机的触屏控件：摇杆/按钮缩小一档，少挡球场 */
-    html.phone.landscape #touch-controls { bottom: max(8px, env(safe-area-inset-bottom)); }
-    html.phone.landscape #joystick-zone { width: 112px; height: 112px; }
-    html.phone.landscape #joystick-knob { width: 44px; height: 44px; }
-    html.phone.landscape #btn-touch-sever { width: 54px; height: 54px; }
-    html.phone.landscape #btn-touch-sever span:first-child { font-size: 16px; line-height: 1.1; }
-    html.phone.landscape #btn-touch-sever span:last-child { font-size: 11px; line-height: 1.2; }
-    html.phone.landscape #btn-touch-boost { width: 72px; height: 72px; }
-    html.phone.landscape #btn-touch-boost span:first-child { font-size: 20px; line-height: 1; }
-    html.phone.landscape #btn-touch-boost span:last-child { font-size: 11.5px; line-height: 1.25; margin-top: 1px; }
-    html.phone.landscape #emote-bar { right: max(10px, env(safe-area-inset-right)); padding: 4px 6px; gap: 4px; }
-    html.phone.landscape #emote-bar.bottom-32 { bottom: calc(86px + env(safe-area-inset-bottom)); }
-    html.phone.landscape #emote-bar.bottom-16 { bottom: calc(10px + env(safe-area-inset-bottom)); }
-    html.phone.landscape #emote-bar .emote-btn { width: 32px; height: 32px; font-size: 18px; }
+    /* 横屏手机触屏控件：比桌面触屏小一档，少挡球场 */
+    html.phone.landscape #touch-controls { bottom: max(6px, var(--sab)); }
+    html.phone.landscape #joystick-zone { width: 96px; height: 96px; }
+    html.phone.landscape #joystick-knob { width: 38px; height: 38px; }
+    html.phone.landscape #touch-controls .pad-arrow { font-size: 10px; }
+    html.phone.landscape #touch-controls > div:first-child > span:last-child { font-size: 9px; padding: 1px 5px; }
+    html.phone.landscape #btn-touch-sever { width: 44px; height: 44px; }
+    html.phone.landscape #btn-touch-sever span:first-child { font-size: 12px; line-height: 1.1; }
+    html.phone.landscape #btn-touch-sever span:last-child { font-size: 9px; line-height: 1.2; }
+    html.phone.landscape #btn-touch-boost { width: 58px; height: 58px; }
+    html.phone.landscape #btn-touch-boost span:first-child { font-size: 15px; line-height: 1; }
+    html.phone.landscape #btn-touch-boost span:last-child { font-size: 9px; line-height: 1.2; margin-top: 0; }
+    html.phone.landscape #emote-bar { right: max(8px, var(--sar)); padding: 2px 4px; gap: 2px; border-radius: 12px; }
+    html.phone.landscape #emote-bar.bottom-32 { bottom: calc(66px + var(--sab)); }
+    html.phone.landscape #emote-bar.bottom-16 { bottom: calc(6px + var(--sab)); }
+    html.phone.landscape #emote-bar .emote-btn { width: 26px; height: 26px; font-size: 14px; border-radius: 8px; }
 
-    /* ---- 4. 横屏手机：主菜单双栏，整屏可见「开始比赛」 ---- */
-    html.phone.landscape #menu-overlay {
-      padding-top: max(4px, env(safe-area-inset-top));
-      padding-bottom: max(4px, env(safe-area-inset-bottom));
-      padding-left: max(8px, env(safe-area-inset-left));
-      padding-right: max(8px, env(safe-area-inset-right));
-    }
+    /* ---- 4. 横屏手机主菜单：双栏 + 小字号，整屏可见「开始比赛」 ---- */
+    html.phone.landscape #menu-overlay { padding-top: max(4px, var(--sat)); padding-bottom: max(4px, var(--sab)); }
     html.phone.landscape #menu-card {
       max-width: 880px;
       max-height: 100%;
-      padding: 10px 14px 12px;
-      border-radius: 18px;
+      padding: 7px 11px 8px;
+      border-radius: 14px;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
-      column-gap: 14px;
+      column-gap: 11px;
       align-items: start;
     }
     html.phone.landscape #menu-side-info { min-width: 0; }
     html.phone.landscape #panel-home-local,
     html.phone.landscape #panel-home-online { grid-column: 2; grid-row: 1; min-width: 0; }
 
-    html.phone.landscape #menu-header { margin-bottom: 6px; }
-    html.phone.landscape #menu-header > div:first-child { font-size: 11.5px; padding: 2px 8px; margin-bottom: 2px; }
-    html.phone.landscape #menu-header h1 { font-size: 24px; line-height: 1.15; }
-    html.phone.landscape #menu-rules { gap: 4px; margin-bottom: 6px; font-size: 12px; line-height: 1.35; }
-    html.phone.landscape #menu-rules > div { padding: 5px 8px; border-radius: 10px; }
-    html.phone.landscape #menu-nickname-row { padding: 5px 10px; margin-bottom: 6px; border-radius: 12px; gap: 8px; }
-    html.phone.landscape #menu-nickname-row input { padding-top: 5px; padding-bottom: 5px; font-size: 14px; }
-    html.phone.landscape #menu-tabs { margin-bottom: 6px; padding: 3px; border-radius: 12px; }
-    html.phone.landscape #menu-tabs > button { padding-top: 5px; padding-bottom: 5px; border-radius: 10px; }
-    html.phone.landscape #install-row { padding: 5px 10px; margin-bottom: 0; border-radius: 12px; }
-    html.phone.landscape #install-row > div > span:first-child { font-size: 13px; }
-    html.phone.landscape #install-row > div > span:last-child { font-size: 11.5px; line-height: 1.3; }
-    html.phone.landscape #btn-install-app { padding: 5px 10px; }
+    html.phone.landscape #menu-header { margin-bottom: 3px; }
+    html.phone.landscape #menu-header > div:first-child { font-size: 9px; padding: 1px 6px; margin-bottom: 1px; gap: 3px; white-space: nowrap; }
+    html.phone.landscape #menu-header h1 { font-size: 18px; line-height: 1.12; }
+    html.phone.landscape #menu-rules { gap: 3px; margin-bottom: 4px; font-size: 9.5px; line-height: 1.32; }
+    html.phone.landscape #menu-rules > div { padding: 3px 5px; border-radius: 7px; }
+    html.phone.landscape #menu-nickname-row { padding: 3px 7px; margin-bottom: 4px; border-radius: 9px; gap: 5px; }
+    html.phone.landscape #menu-nickname-row > span { font-size: 10px; }
+    html.phone.landscape #menu-nickname-row input { padding: 3px 6px; font-size: 11px; border-radius: 7px; }
+    html.phone.landscape #menu-tabs { margin-bottom: 4px; padding: 2px; border-radius: 9px; gap: 3px; }
+    html.phone.landscape #menu-tabs > button { padding-top: 3px; padding-bottom: 3px; border-radius: 7px; font-size: 10.5px; }
+    html.phone.landscape #install-row { padding: 3px 7px; margin-bottom: 0; border-radius: 9px; gap: 6px; }
+    html.phone.landscape #install-row-title { font-size: 10px; }
+    html.phone.landscape #install-row-desc { font-size: 8.5px; line-height: 1.25; }
+    html.phone.landscape #btn-install-app { padding: 3px 7px; font-size: 9.5px; border-radius: 7px; }
 
-    html.phone.landscape #panel-home-local > * + * { margin-top: 5px; }
-    /* 宽度 <640px 时 Tailwind 的 sm:flex-row 不生效，这里强制行内布局（标签左、按钮右） */
-    html.phone.landscape #panel-home-local > div { flex-direction: row; align-items: center; justify-content: space-between; padding: 4px 8px; border-radius: 12px; gap: 6px; }
-    html.phone.landscape #panel-home-local > div > span:first-child { font-size: 13px; white-space: nowrap; }
+    html.phone.landscape #panel-home-local > * + * { margin-top: 3px; }
+    /* 物理宽 <640 时 Tailwind 的 sm:flex-row 不生效（rotate90 时物理宽只有 ~390），这里强制行内布局：标签左、按钮右 */
+    html.phone.landscape #panel-home-local > div { flex-direction: row; align-items: center; justify-content: space-between; padding: 2px 7px; border-radius: 8px; gap: 5px; }
+    html.phone.landscape #panel-home-local > div > span:first-child { font-size: 10px; white-space: nowrap; }
+    html.phone.landscape #panel-home-local > div > .flex { gap: 3px; }
     html.phone.landscape #panel-home-local .ctrl-btn,
     html.phone.landscape #panel-home-local .local-side-btn,
     html.phone.landscape #panel-home-local .size-btn,
     html.phone.landscape #panel-home-local .fsize-btn,
     html.phone.landscape #panel-home-local .ftheme-btn,
-    html.phone.landscape #btn-open-ai-menu { padding: 4px 10px; font-size: 13px; border-radius: 10px; white-space: nowrap; }
-    html.phone.landscape #btn-start { margin-top: 6px; padding-top: 8px; padding-bottom: 8px; font-size: 16px; border-radius: 14px; }
-    html.phone.landscape #panel-home-online > * + * { margin-top: 6px; }
-    html.phone.landscape #panel-home-online .p-4 { padding: 8px 10px; }
+    html.phone.landscape #btn-open-ai-menu { padding: 2px 7px; font-size: 10px; border-radius: 7px; white-space: nowrap; }
+    html.phone.landscape #menu-ai-summary { font-size: 8.5px; }
+    html.phone.landscape #btn-open-ai-menu { font-size: 10px; }
+    html.phone.landscape #btn-start { margin-top: 4px; padding-top: 5px; padding-bottom: 5px; font-size: 13px; border-radius: 10px; }
+    html.phone.landscape #panel-home-online > * + * { margin-top: 4px; }
+    html.phone.landscape #panel-home-online > div { gap: 4px; }
+    html.phone.landscape #panel-home-online .p-4 { padding: 5px 7px; border-radius: 10px; gap: 5px; }
+    html.phone.landscape #panel-home-online .text-sm { font-size: 11px; }
+    html.phone.landscape #panel-home-online p { font-size: 9.5px; line-height: 1.35; margin-top: 2px; }
+    html.phone.landscape #panel-home-online button { padding-top: 5px; padding-bottom: 5px; font-size: 11px; border-radius: 8px; }
+    html.phone.landscape #panel-home-online input { padding-top: 4px; padding-bottom: 4px; font-size: 11px; border-radius: 8px; }
 
-    /* 窄横屏（iPhone SE 667×375、640×360 一类）：两栏宽度放不下 13px 按钮，整卡等比缩放，
-       仍保持双栏 + 按钮不折行 + 「开始比赛」一屏可见；HUD 在 <600px 宽时同样等比缩一点 */
-    @media (max-width: 759px) and (min-width: 620px) {
-      html.phone.landscape #menu-card { zoom: 0.88; }
-    }
-    @media (max-width: 619px) {
-      html.phone.landscape #menu-card { zoom: 0.72; }
-      html.phone.landscape #hud > div:first-child { zoom: 0.9; }
-    }
+    /* 窄横屏（iPhone SE 667×375、640×360 一类）逻辑宽 <620：两栏放不下，整卡等比缩放；HUD 也略缩 */
+    html.phone.landscape.ew-lt620 #menu-card { zoom: 0.86; }
+    html.phone.landscape.ew-lt600 #menu-card { zoom: 0.78; }
+    html.phone.landscape.ew-lt600 #hud > div:first-child { zoom: 0.9; }
 
-    /* 横屏手机里的其它弹窗（大厅 / AI / 暂停 / 结算 / 安装指引）：收紧留白，字不缩小 */
+    /* 横屏手机其它弹窗（大厅 / AI / 暂停 / 结算 / 安装指引）：收紧留白 + 字号小一档 */
     html.phone.landscape #lobby-overlay > div,
     html.phone.landscape #ai-overlay > div,
     html.phone.landscape #gameover-overlay > div,
     html.phone.landscape #pause-overlay > div,
     html.phone.landscape #install-overlay > div {
       max-height: 100%;
-      padding: 12px 14px;
-      border-radius: 18px;
-    }
-    /* 结算框原本没有滚动条，横屏手机高度不够会把「再来一局」切掉：允许滚动并压紧间距 */
-    html.phone.landscape #gameover-overlay > div { overflow-y: auto; padding: 10px 14px; }
-    html.phone.landscape #winner-emoji { font-size: 28px; line-height: 1.1; margin-bottom: 0; }
-    html.phone.landscape #winner-title { font-size: 22px; line-height: 1.2; }
-    html.phone.landscape #winner-sub { margin-top: 0; margin-bottom: 8px; font-size: 13px; }
-    html.phone.landscape #gameover-overlay .rounded-2xl.p-4 { padding: 8px 10px; margin-bottom: 8px; }
-    html.phone.landscape #final-blue,
-    html.phone.landscape #final-red { font-size: 28px; line-height: 1.1; }
-    html.phone.landscape #match-stats { margin-bottom: 8px; gap: 6px; }
-    html.phone.landscape #match-stats > div { padding: 4px 6px; }
-    html.phone.landscape #btn-play-again,
-    html.phone.landscape #btn-gameover-menu { padding-top: 8px; padding-bottom: 8px; }
-    html.phone.landscape #btn-lobby-start,
-    html.phone.landscape #btn-lobby-ready { padding: 8px 16px; }
-
-    /* ---- 5. 竖屏手机：HUD 折成两行（记分牌一行、按钮一行），不溢出屏幕 ---- */
-    html.phone.portrait #hud { gap: 4px; }
-    html.phone.portrait #hud > div:first-child { flex-wrap: wrap; justify-content: center; row-gap: 6px; }
-    html.phone.portrait #hud-scoreboard { padding: 4px 12px; gap: 12px; border-radius: 14px; }
-    html.phone.portrait .score-team-label { font-size: 13px; }
-    html.phone.portrait #score-blue,
-    html.phone.portrait #score-red { font-size: 26px; line-height: 1.05; }
-    html.phone.portrait #timer-display { font-size: 18px; line-height: 1; }
-    html.phone.portrait #mode-badge { font-size: 11px; line-height: 1.25; margin-top: 1px; white-space: nowrap; }
-    html.phone.portrait #hud-buttons { gap: 5px; }
-    html.phone.portrait #hud-buttons button { padding: 6px 10px; font-size: 13.5px; border-radius: 11px; white-space: nowrap; }
-    html.phone.portrait #powerup-bar { gap: 4px; min-height: 0; }
-    html.phone.portrait #powerup-bar span { font-size: 12px; padding: 1px 8px; }
-    html.phone.portrait #event-feed { top: 124px; max-width: 230px; }
-    html.phone.portrait #event-feed .feed-item { font-size: 12px; padding: 2px 8px; }
-    html.phone.portrait #replay-badge { top: 124px; }
-    html.phone.portrait #banner-title { font-size: 36px; }
-    html.phone.portrait #joystick-zone { width: 118px; height: 118px; }
-    html.phone.portrait #joystick-knob { width: 46px; height: 46px; }
-    html.phone.portrait #btn-touch-boost { width: 78px; height: 78px; }
-
-    /* ---- 6. 竖屏引导层（请横屏游玩） ---- */
-    #rotate-overlay {
-      background: rgba(2, 6, 23, 0.95);
-      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-    }
-    .rotate-phone {
-      width: 62px;
-      height: 102px;
+      padding: 8px 11px;
       border-radius: 14px;
-      border: 3px solid #fbbf24;
-      position: relative;
-      box-shadow: 0 0 24px rgba(251, 191, 36, 0.35);
-      animation: rotateHint 2.4s ease-in-out infinite;
     }
-    .rotate-phone::after {
-      content: '';
-      position: absolute;
-      left: 50%;
-      bottom: 6px;
-      width: 18px;
-      height: 3px;
-      border-radius: 2px;
-      background: #fbbf24;
-      transform: translateX(-50%);
-    }
-    @keyframes rotateHint {
-      0%, 18% { transform: rotate(0deg); }
-      55%, 100% { transform: rotate(-90deg); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .rotate-phone { animation: none; transform: rotate(-90deg); }
-    }
+    html.phone.landscape #pause-overlay > div { max-width: 260px; }
+    html.phone.landscape #pause-overlay h2 { font-size: 16px; }
+    html.phone.landscape #pause-overlay button { padding-top: 6px; padding-bottom: 6px; font-size: 12px; border-radius: 9px; }
+    html.phone.landscape #pause-overlay .space-y-4 > * + * { margin-top: 8px; }
+
+    /* 结算框原本没有滚动条，横屏高度不够会把「再来一局」切掉：允许滚动并压紧 */
+    html.phone.landscape #gameover-overlay > div { overflow-y: auto; padding: 7px 11px; }
+    html.phone.landscape #winner-emoji { font-size: 22px; line-height: 1.1; margin-bottom: 0; }
+    html.phone.landscape #winner-title { font-size: 18px; line-height: 1.2; }
+    html.phone.landscape #winner-sub { margin-top: 0; margin-bottom: 5px; font-size: 10.5px; }
+    html.phone.landscape #gameover-overlay .rounded-2xl.p-4 { padding: 5px 8px; margin-bottom: 5px; }
+    html.phone.landscape #gameover-overlay .rounded-2xl.p-4 .text-xs { font-size: 10px; }
+    html.phone.landscape #gameover-overlay .rounded-2xl.p-4 .text-2xl { font-size: 16px; }
+    html.phone.landscape #final-blue,
+    html.phone.landscape #final-red { font-size: 22px; line-height: 1.1; }
+    html.phone.landscape #match-stats { margin-bottom: 5px; gap: 4px; font-size: 9.5px; }
+    html.phone.landscape #match-stats > div { padding: 3px 4px; border-radius: 8px; }
+    html.phone.landscape #match-stats .text-lg { font-size: 14px; }
+    html.phone.landscape #btn-play-again,
+    html.phone.landscape #btn-gameover-menu { padding-top: 6px; padding-bottom: 6px; font-size: 12px; border-radius: 9px; }
+
+    html.phone.landscape #lobby-overlay h2,
+    html.phone.landscape #ai-overlay h2 { font-size: 15px; }
+    html.phone.landscape #lobby-room-code { font-size: 14px; }
+    html.phone.landscape #btn-lobby-start,
+    html.phone.landscape #btn-lobby-ready { padding: 6px 12px; font-size: 12px; border-radius: 10px; }
+    html.phone.landscape #install-modal-title { font-size: 15px; }
+    html.phone.landscape #install-modal-body { font-size: 10.5px; line-height: 1.4; }
+    html.phone.landscape #btn-install-gotit { margin-top: 8px; padding-top: 6px; padding-bottom: 6px; font-size: 12px; border-radius: 9px; }

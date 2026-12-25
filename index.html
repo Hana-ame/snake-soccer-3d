@@ -560,24 +560,6 @@
     </div>
   </div>
 
-  <!-- Portrait Rotate Prompt (touch phones only: shown by src/mobile.js when the phone is held upright) -->
-  <div id="rotate-overlay" class="fixed inset-0 z-[80] hidden flex-col items-center justify-center gap-5 px-8 text-center">
-    <div class="rotate-phone" aria-hidden="true"></div>
-    <div>
-      <div class="text-2xl font-black text-amber-300 tracking-wide">请横屏游玩 📱↻</div>
-      <p class="mt-2 text-sm text-slate-300 leading-relaxed">把手机横过来，球场视野更宽、操作更顺手<br>本游戏按横屏设计，竖屏下画面会被压扁</p>
-    </div>
-    <div class="flex w-full max-w-[280px] flex-col items-center gap-2.5">
-      <button id="btn-force-landscape" class="w-full py-3 rounded-2xl font-black text-base bg-gradient-to-r from-sky-500 via-emerald-500 to-amber-500 text-slate-950 shadow-[0_8px_30px_rgba(16,185,129,0.4)] active:scale-[0.98] transition">
-        🔄 一键横屏全屏
-      </button>
-      <button id="btn-continue-portrait" class="px-5 py-2 rounded-xl text-sm font-bold text-slate-300 bg-white/10 hover:bg-white/15 active:scale-95 transition">
-        仍然竖屏继续
-      </button>
-      <p id="rotate-hint" class="text-[11px] text-slate-500 leading-snug">若没有自动旋转：请打开系统「自动旋转」开关后把手机横握；已安装到主屏幕的 App 会直接以横屏启动。</p>
-    </div>
-  </div>
-
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
