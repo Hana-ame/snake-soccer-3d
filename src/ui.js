@@ -6,7 +6,6 @@ import {
 import { state, aiConfig, net, defaultNick, keys, inputState, touchJoy, hooks } from './state.js';
 import { sfx } from './audio.js';
 import { isTouchDevice, camera, renderer, setFieldSize, setFieldTheme } from './scene.js';
-import { view, setView, screenDeltaToLocal } from './viewport.js';
 import { compileCustomAI } from './ai.js';
 import {
   sendToHost, broadcastToGuests, broadcastLobbyState, openLobbyScreen,
@@ -417,11 +416,9 @@ document.getElementById('btn-ai-copy-both').addEventListener('click', () => {
 });
 
 window.addEventListener('resize', () => {
-  // 手机自动横屏（rotate90 伪横屏）时逻辑视口 = innerHeight × innerWidth，每次 resize 先按当前 DOM 状态刷新
-  setView(document.documentElement.classList.contains('rotate90'));
-  camera.aspect = view.w / Math.max(view.h, 1);
+  camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
   camera.updateProjectionMatrix();
-  renderer.setSize(view.w, view.h);
+  renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
 
@@ -575,8 +572,8 @@ function handleJoyMove(clientX, clientY) {
   const cx = rect.left + rect.width / 2;
   const cy = rect.top + rect.height / 2;
   const maxR = rect.width / 2 - 22;
-  // 屏幕坐标 → 逻辑视口坐标（手机伪横屏 rotate90 时两者相差 90°；桌面 / 原生横屏不旋转）
-  let [dx, dz] = screenDeltaToLocal(clientX - cx, clientY - cy);
+  let dx = clientX - cx;
+  let dz = clientY - cy;
   const d = Math.hypot(dx, dz);
   if (d > maxR) {
     dx = (dx / d) * maxR;
@@ -674,7 +671,8 @@ if (swipeCanvas) {
     if (swipeTouchId === null || state.gameState !== 'playing') return;
     for (const t of e.changedTouches) {
       if (t.identifier !== swipeTouchId) continue;
-      const [dx, dy] = screenDeltaToLocal(t.clientX - swipeAnchorX, t.clientY - swipeAnchorY);
+      const dx = t.clientX - swipeAnchorX;
+      const dy = t.clientY - swipeAnchorY;
       if (Math.hypot(dx, dy) >= SWIPE_THRESHOLD) {
         const nd = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 0 : 2) : (dy > 0 ? 1 : 3);
         triggerLocalTurn(nd);

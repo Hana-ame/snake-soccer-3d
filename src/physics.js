@@ -5,7 +5,6 @@ import {
   WALL_RESTITUTION, NET_RESTITUTION
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
-import { view } from './viewport.js';
 import { sfx } from './audio.js';
 import {
   scene, camera, ballGroup, ballMesh, ballRing,
@@ -555,8 +554,8 @@ export function updateEmotes(dt) {
       em.el.style.opacity = '0';
       continue;
     }
-    const px = (proj.x * 0.5 + 0.5) * view.w;
-    const py = (-proj.y * 0.5 + 0.5) * view.h;
+    const px = (proj.x * 0.5 + 0.5) * window.innerWidth;
+    const py = (-proj.y * 0.5 + 0.5) * window.innerHeight;
     const scale = em.age < 0.16 ? (0.5 + (em.age / 0.16) * 0.65) : 1.05;
     const alpha = em.age > em.maxAge - 0.35 ? Math.max(0, (em.maxAge - em.age) / 0.35) : 1;
     em.el.style.left = `${px}px`;

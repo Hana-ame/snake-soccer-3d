@@ -1,7 +1,6 @@
 // ==================== Three.js 3D 场景、球场皮肤、缩圈围栏与镜头 ====================
 import { FIELD_PRESETS, FIELD_THEMES, GOAL_DEPTH, POST_R, BALL_BASE_R } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
-import { view } from './viewport.js';
 
 // ==================== PROCEDURAL TEXTURES ====================
 function createPitchTexture() {
@@ -134,13 +133,13 @@ export const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b1320);
 scene.fog = new THREE.Fog(0x0b1320, 95, 240);
 
-export const camera = new THREE.PerspectiveCamera(44, view.w / view.h, 0.5, 300);
+export const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.5, 300);
 camera.position.set(0, 52, 38);
 camera.lookAt(0, 0, 1);
 
 export const isTouchDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window) || ((navigator.maxTouchPoints || 0) > 0);
 export const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
-renderer.setSize(view.w, view.h);
+renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.0 : 1.25));
 renderer.shadowMap.enabled = false;
 container.appendChild(renderer.domElement);
@@ -459,7 +458,7 @@ export function updateCamera(dt, t) {
   let desiredPos, desiredLook;
   const myCtrl = state.controlMode === 'online' ? net.myId : 'p1';
   const p1 = state.snakes.find(s => s.controller === myCtrl);
-  const aspect = view.w / Math.max(view.h, 1);
+  const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
   const aspectZoom = aspect < 1.35 ? Math.min(1.65, 1.35 / Math.max(0.65, aspect)) : 1.0;
 
   if (state.cameraMode === 'follow' && p1 && p1.alive) {
@@ -506,8 +505,8 @@ export function updateCamera(dt, t) {
       const maxAxis = Math.max(Math.abs(sx) / 0.90, Math.abs(sy) / 0.86, 1e-4);
       sx /= maxAxis;
       sy /= maxAxis;
-      const px = (sx * 0.5 + 0.5) * view.w;
-      const py = (-sy * 0.5 + 0.5) * view.h;
+      const px = (sx * 0.5 + 0.5) * window.innerWidth;
+      const py = (-sy * 0.5 + 0.5) * window.innerHeight;
       edgeEl.style.left = `${px}px`;
       edgeEl.style.top = `${py}px`;
       const angleDeg = Math.atan2(-sy, sx) * (180 / Math.PI) + 90;
