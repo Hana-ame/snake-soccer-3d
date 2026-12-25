@@ -359,16 +359,19 @@ export class Snake {
     this.group.visible = true;
   }
 
-  // 转向意图（四向按键 / AI 选向）：映射到细方向网格上的目标航向
+  // 转向意图（四向按键 / 触屏摇杆 / AI 选向）：目标永远是四向航向之一
   requestTurn(newDir, immediate = false) {
     if (newDir === null || newDir === undefined) return;
     this.requestSteer(fineIndexFromCardinal(newDir));
   }
 
-  // 真实操舵：目标航向必须在当前航向 ±TURN_MAX_ANGLE 以内（掉头必须绕真实圆弧，不能原地甩头）
+  // 四向锁定操舵：目标只能是四向航向（0/30/60/90 细索引）；传入任意其它细索引一律吸附到最近的四向。
+  // 航向只在转弯途中经过中间角度（按 TURN_RADIUS 逐帧走圆弧），转完就锁定在四向上。
+  // 相对当前航向超过 ±TURN_MAX_ANGLE 的请求忽略（掉头必须绕弯，不能原地甩头）。
   requestSteer(fineIdx) {
     if (typeof fineIdx !== 'number' || !Number.isFinite(fineIdx)) return;
-    const target = ((Math.round(fineIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
+    const raw = ((Math.round(fineIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
+    const target = fineIndexFromCardinal(cardinalFromFine(raw));
     if (Math.abs(fineAngleDiff(this.headingIdx, target)) > TURN_MAX_ANGLE + 1e-9) return;
     this.steerTarget = target;
   }
@@ -685,8 +688,9 @@ export class Snake {
     let wantsBoost = false;
     if (this.controller === 'p1' || this.controller === 'host') {
       wantsBoost = inputState.p1Boost;
-      if (touchJoy.active && touchJoy.dirIdx !== null && touchJoy.dirIdx !== undefined) {
-        this.requestSteer(touchJoy.dirIdx);
+      // 触屏摇杆同样是四向锁定：只把主轴四向交给 requestTurn
+      if (touchJoy.active && touchJoy.dir !== null && touchJoy.dir !== undefined) {
+        this.requestTurn(touchJoy.dir);
       }
     } else if (this.controller === 'p2') {
       wantsBoost = inputState.p2Boost;
