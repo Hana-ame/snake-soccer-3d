@@ -5,14 +5,15 @@ import {
   WALL_RESTITUTION, NET_RESTITUTION,
   BALL_GRAVITY, BALL_AIR_DRAG, BALL_GROUND_RESTITUTION, BALL_BOUNCE_MIN_VY,
   BALL_SNAKE_FRICTION, BALL_BALL_FRICTION, MAGNUS_COEFF, BALL_SPIN_DECAY, BALL_SPIN_MAX,
-  GOAL_HEIGHT, CAGE_HEIGHT, WALL_THICKNESS, NET_THICKNESS, BUMPER_HEIGHT, SNAKE_HEAD_CENTER_Y
+  GOAL_HEIGHT, CAGE_HEIGHT, WALL_THICKNESS, NET_THICKNESS, BUMPER_HEIGHT, SNAKE_HEAD_CENTER_Y,
+  BUMPER_RESTITUTION, BLOCK_RESTITUTION, LASER_RESTITUTION
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
 import {
   scene, camera, ballGroup, ballMesh, ballRing,
   extraBallGroup, extraBallMesh, contactShadowGeo, contactShadowMat,
-  buildStadium, updateShrinkVisuals
+  buildStadium, updateShrinkVisuals, foodGeo
 } from './scene.js';
 import { distToSegmentSq } from './ai.js';
 import { spawnParticles, spawnFood, createPoopMesh } from './entities.js';
@@ -81,7 +82,6 @@ function applyHitResponse(b, restitution) {
     b.vx -= (1 + restitution) * vn * nx;
     b.vy -= (1 + restitution) * vn * ny;
     b.vz -= (1 + restitution) * vn * nz;
-    b.wx *= 0.85; b.wy *= 0.85; b.wz *= 0.85;
     return true;
   }
   return false;
@@ -154,6 +154,24 @@ export function stepSingleBall(b, dt, checkGoal) {
   if (collideBallBox(b, -HW - WT, HW + WT, 0, CH, -effH - WT, -effH, wallRest)) bounced = true;
   if (collideBallBox(b, -HW - WT, HW + WT, 0, CH, effH, effH + WT, wallRest)) bounced = true;
 
+  // 缩圈加时赛的红色激光护栏：与 scene.js 画出的激光实体一一对应（高 1.4、厚 0.35），
+  // 南北两条整段；东西两条在 |z| < GOAL_HALF_H 处留出球门口通道（真实开口），球可从通道出去打门。
+  if (state.suddenDeath && state.shrinkInset > 0.05) {
+    const aw = Math.max(12, HW - state.shrinkInset);
+    const ah = Math.max(8, NH - state.shrinkInset * 0.72);
+    const LT = 0.35, LH = 1.4;
+    if (collideBallBox(b, -aw - LT, aw + LT, 0, LH, -ah - LT, -ah, LASER_RESTITUTION)) bounced = true;
+    if (collideBallBox(b, -aw - LT, aw + LT, 0, LH, ah, ah + LT, LASER_RESTITUTION)) bounced = true;
+    if (ah > GH) {
+      for (const sx of [-1, 1]) {
+        const xMin = sx > 0 ? aw : -aw - LT;
+        const xMax = sx > 0 ? aw + LT : -aw;
+        if (collideBallBox(b, xMin, xMax, 0, LH, GH, ah, LASER_RESTITUTION)) bounced = true;
+        if (collideBallBox(b, xMin, xMax, 0, LH, -ah, -GH, LASER_RESTITUTION)) bounced = true;
+      }
+    }
+  }
+
   for (const sx of [-1, 1]) {
     // 东西围挡：球门开口以外的两段（从地面到围网顶）
     const xMin = sx > 0 ? HW : -HW - WT;
@@ -181,16 +199,13 @@ export function stepSingleBall(b, dt, checkGoal) {
     if (collideBallCapsule(b, sx * HW, GOAL_HEIGHT, -GH, sx * HW, GOAL_HEIGHT, GH, POST_R, 0.85)) bounced = true;
   }
 
-  // 弹珠台弹柱：真实高度 2.2 的竖直圆柱（胶囊），柱体自带弹性蓄能（命中时沿法线弹射）
+  // 弹珠台弹柱：真实高度 2.2 的竖直圆柱（胶囊），柱体材料恢复系数 BUMPER_RESTITUTION（>1）
+  // 命中时直接按三维接触法线做恢复系数反射（无额外加速度/额外倍率等特殊处理）
   for (const bmp of state.bumpers) {
     if (sphereCapsuleHit(b, bmp.x, 0, bmp.z, bmp.x, BUMPER_HEIGHT, bmp.z, bmp.r)) {
-      const bnx = _hit.nx, bny = _hit.ny, bnz = _hit.nz;
-      const bvn = b.vx * bnx + b.vy * bny + b.vz * bnz;
-      applyHitResponse(b, 1.0);
+      const bvn = b.vx * _hit.nx + b.vy * _hit.ny + b.vz * _hit.nz;
+      applyHitResponse(b, BUMPER_RESTITUTION);
       if (bvn < 0) {
-        b.vx *= 1.32; b.vz *= 1.32;
-        const bspd = Math.hypot(b.vx, b.vz);
-        if (bspd < 16) { b.vx += bnx * 8; b.vz += bnz * 8; }
         const bspd2 = Math.hypot(b.vx, b.vz);
         if (bspd2 > BALL_MAX_SPEED) { b.vx *= BALL_MAX_SPEED / bspd2; b.vz *= BALL_MAX_SPEED / bspd2; }
         bmp.flash = 0.25;
@@ -259,8 +274,8 @@ export function stepSingleBall(b, dt, checkGoal) {
     }
   }
 
-  // Goal detection: 球心越过门线且在门框内（门柱/横梁/围网/球网已是真实碰撞体，能到这里的球必然是从门口进去的）
-  if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H) {
+  // Goal detection: 球心越过门线、在门框宽度内且低于横梁
+  if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H && b.y < GOAL_HEIGHT) {
     if (b.x < -state.HALF_W) {
       onGoalScored('red');
     } else if (b.x > state.HALF_W) {
@@ -347,8 +362,6 @@ export function stepBallPhysics(dt, checkGoal) {
         if (s1 > BALL_MAX_SPEED) { ball.vx = (ball.vx / s1) * BALL_MAX_SPEED; ball.vz = (ball.vz / s1) * BALL_MAX_SPEED; }
         const s2 = Math.hypot(extraBall.vx, extraBall.vz);
         if (s2 > BALL_MAX_SPEED) { extraBall.vx = (extraBall.vx / s2) * BALL_MAX_SPEED; extraBall.vz = (extraBall.vz / s2) * BALL_MAX_SPEED; }
-        if (ball.vy > 16) ball.vy = 16;
-        if (extraBall.vy > 16) extraBall.vy = 16;
         for (const bb of [ball, extraBall]) {
           const wMag = Math.hypot(bb.wx, bb.wy, bb.wz);
           if (wMag > BALL_SPIN_MAX) { const kw = BALL_SPIN_MAX / wMag; bb.wx *= kw; bb.wy *= kw; bb.wz *= kw; }
@@ -367,30 +380,47 @@ export function stepBallPhysics(dt, checkGoal) {
 export function resolveCollisions(dt) {
   const activeBalls = extraBall.active ? [ball, extraBall] : [ball];
 
-  // Balls crush severed-tail obstacles on contact!（球 vs 盒子 3D 最近点判定：盒高 1.12×0.92×1.12 中心 y=0.50，带绕 Y 旋转）
+  // Balls crush severed-tail obstacles on contact!（球 vs 带绕 Y 旋转的 3D 盒子：球心到盒子最近点解算三维法线，
+  // 接触瞬间按 BLOCK_RESTITUTION 做真实法向反弹（不再用速度门槛或乘 0.94 的假衰减），盒子被击碎移除）
   for (const b of activeBalls) {
-    const bSpd = Math.hypot(b.vx, b.vz);
-    if (bSpd > 1.8) {
-      for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
-        const blk = state.severedBlocks[i];
-        const ry = blk.mesh ? blk.mesh.rotation.y : 0;
-        const c = Math.cos(ry), s = Math.sin(ry);
-        const wx = b.x - blk.x, wz = b.z - blk.z;
-        const lx = c * wx - s * wz;          // 世界 → 盒子局部（绕 Y 逆旋转）
-        const lz = s * wx + c * wz;
-        const ly = b.y - 0.50;
-        const qx = Math.max(-0.56, Math.min(0.56, lx));
-        const qy = Math.max(-0.46, Math.min(0.46, ly));
-        const qz = Math.max(-0.56, Math.min(0.56, lz));
-        const bdx = lx - qx, bdy = ly - qy, bdz = lz - qz;
-        if (bdx * bdx + bdy * bdy + bdz * bdz < b.r * b.r) {
-          scene.remove(blk.mesh);
-          state.severedBlocks.splice(i, 1);
-          b.vx *= 0.94;
-          b.vz *= 0.94;
-          sfx.play('bounce');
-          spawnParticles(blk.x, 0.6, blk.z, 0xfacc15, 7, 7);
+    for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
+      const blk = state.severedBlocks[i];
+      const ry = (typeof blk.ry === 'number') ? blk.ry : (blk.mesh ? blk.mesh.rotation.y : 0);
+      const c = Math.cos(ry), s = Math.sin(ry);
+      const wx = b.x - blk.x, wz = b.z - blk.z;
+      const lx = c * wx - s * wz;
+      const lz = s * wx + c * wz;
+      const ly = b.y - 0.50;
+      const qx = Math.max(-0.56, Math.min(0.56, lx));
+      const qy = Math.max(-0.46, Math.min(0.46, ly));
+      const qz = Math.max(-0.56, Math.min(0.56, lz));
+      const bdx = lx - qx, bdy = ly - qy, bdz = lz - qz;
+      const d2 = bdx * bdx + bdy * bdy + bdz * bdz;
+      if (d2 < b.r * b.r) {
+        let lnx, lny, lnz, pen;
+        if (d2 > 1e-10) {
+          const d = Math.sqrt(d2);
+          lnx = bdx / d; lny = bdy / d; lnz = bdz / d; pen = b.r - d;
+        } else {
+          const pxl = lx + 0.56, pxr = 0.56 - lx, pyl = ly + 0.46, pyr = 0.46 - ly, pzl = lz + 0.56, pzr = 0.56 - lz;
+          const m = Math.min(pxl, pxr, pyl, pyr, pzl, pzr);
+          if (m === pxl) { lnx = -1; lny = 0; lnz = 0; pen = pxl + b.r; }
+          else if (m === pxr) { lnx = 1; lny = 0; lnz = 0; pen = pxr + b.r; }
+          else if (m === pyl) { lnx = 0; lny = -1; lnz = 0; pen = pyl + b.r; }
+          else if (m === pyr) { lnx = 0; lny = 1; lnz = 0; pen = pyr + b.r; }
+          else if (m === pzl) { lnx = 0; lny = 0; lnz = -1; pen = pzl + b.r; }
+          else { lnx = 0; lny = 0; lnz = 1; pen = pzr + b.r; }
         }
+        // 局部法线 → 世界法线（绕 Y 逆旋转）
+        _hit.nx = c * lnx + s * lnz;
+        _hit.ny = lny;
+        _hit.nz = -s * lnx + c * lnz;
+        _hit.pen = pen;
+        applyHitResponse(b, BLOCK_RESTITUTION);
+        if (blk.mesh) scene.remove(blk.mesh);
+        state.severedBlocks.splice(i, 1);
+        sfx.play('bounce');
+        spawnParticles(blk.x, 0.6, blk.z, 0xfacc15, 7, 7);
       }
     }
   }
@@ -442,7 +472,7 @@ export function resolveCollisions(dt) {
           fux -= fun * nx; fuy -= fun * ny; fuz -= fun * nz;
           const fut = Math.sqrt(fux * fux + fuy * fuy + fuz * fuz);
           if (fut > 1e-4) {
-            const denom = 3.5 * (invB + invS); // 球平动 + 球自转(2.5/m) + 蛇头平动
+            const denom = 3.5 * invB + invS; // 球平动(1/m) + 球自转(2.5/m) + 蛇头平动(1/M，不旋转)
             const fjt = Math.min(fut / denom, BALL_SNAKE_FRICTION * j);
             const fjtx = -fux / fut * fjt, fjty = -fuy / fut * fjt, fjtz = -fuz / fut * fjt;
             b.vx += fjtx * invB; b.vy += fjty * invB; b.vz += fjtz * invB;
@@ -477,11 +507,21 @@ export function resolveCollisions(dt) {
       }
     }
 
-    // 1b. Snake hitting severed-tail obstacle dies!
+    // 1b. Snake hitting severed-tail obstacle dies!（蛇头球体 vs 带绕 Y 旋转的路障 OBB 的真实 3D 最近点判定）
     if (s.invulnTimer <= 0 && s.buffs.shield <= 0) {
       for (const blk of state.severedBlocks) {
         if (blk.ownerId === s.id && blk.safeTimer > 0) continue;
-        if (Math.hypot(s.x - blk.x, s.z - blk.z) < SNAKE_HEAD_R + blk.r * 0.85) {
+        const ry = (typeof blk.ry === 'number') ? blk.ry : (blk.mesh ? blk.mesh.rotation.y : 0);
+        const c = Math.cos(ry), sn = Math.sin(ry);
+        const wx = s.x - blk.x, wz = s.z - blk.z;
+        const lx = c * wx - sn * wz;
+        const lz = sn * wx + c * wz;
+        const ly = SNAKE_HEAD_CENTER_Y - 0.50;
+        const qx = Math.max(-0.56, Math.min(0.56, lx));
+        const qy = Math.max(-0.46, Math.min(0.46, ly));
+        const qz = Math.max(-0.56, Math.min(0.56, lz));
+        const ddx = lx - qx, ddy = ly - qy, ddz = lz - qz;
+        if (ddx * ddx + ddy * ddy + ddz * ddz < SNAKE_HEAD_R * SNAKE_HEAD_R) {
           s.die(`🧱💀 ${s.name} 一头撞上了断尾路障!`);
           break;
         }
@@ -490,41 +530,46 @@ export function resolveCollisions(dt) {
     if (!s.alive) continue;
 
     // 2. TWIST: Ball crushing continuous snake BODY kills the snake!（真 3D：球心到蛇身管（沿折线、高 HEAD_Y、半径 bodyR 的胶囊）的距离）
-    const ballSpeed = Math.hypot(ball.vx, ball.vz);
-    const bodyHitR = ball.r + SNAKE_BODY_R * 0.80;
-    const bodyDy = ball.y - SNAKE_HEAD_CENTER_Y;
-    const hitRSq = bodyHitR * bodyHitR - bodyDy * bodyDy;
-    if (s.invulnTimer <= 0 && ballSpeed > 2.4 && hitRSq > 0) {
-      // Skip neck segment right behind head during brief kickImmunity
-      const skipDist = s.kickImmunity > 0 ? 2.2 : 0.85;
-      let acc = 0;
-      let crushed = false;
-
-      for (let i = 0; i < s.points.length - 1; i++) {
-        const a = s.points[i];
-        const b = s.points[i + 1];
-        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-        if (acc + segLen <= skipDist) {
+    // 主球与双球金球都参与判定，谁碾死就记谁的 lastKicker
+    if (s.invulnTimer <= 0) {
+      let crushedBy = null;
+      for (const cb of activeBalls) {
+        const cbSpeed = Math.hypot(cb.vx, cb.vz);
+        if (cbSpeed <= 2.4) continue;
+        const bodyHitR = cb.r + SNAKE_BODY_R * 0.80;
+        const bodyDy = cb.y - SNAKE_HEAD_CENTER_Y;
+        const hitRSq = bodyHitR * bodyHitR - bodyDy * bodyDy;
+        if (hitRSq <= 0) continue;
+        // Skip neck segment right behind head during brief kickImmunity
+        const skipDist = s.kickImmunity > 0 ? 2.2 : 0.85;
+        let acc = 0;
+        for (let i = 0; i < s.points.length - 1; i++) {
+          const a = s.points[i];
+          const b = s.points[i + 1];
+          const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+          if (acc + segLen <= skipDist) {
+            acc += segLen;
+            continue;
+          }
+          let ax = a.x, az = a.z;
+          if (acc < skipDist && segLen > 1e-5) {
+            const t = (skipDist - acc) / segLen;
+            ax = a.x + (b.x - a.x) * t;
+            az = a.z + (b.z - a.z) * t;
+          }
+          if (distToSegmentSq(cb.x, cb.z, ax, az, b.x, b.z) < hitRSq) {
+            crushedBy = cb;
+            break;
+          }
           acc += segLen;
-          continue;
         }
-        let ax = a.x, az = a.z;
-        if (acc < skipDist && segLen > 1e-5) {
-          const t = (skipDist - acc) / segLen;
-          ax = a.x + (b.x - a.x) * t;
-          az = a.z + (b.z - a.z) * t;
-        }
-        if (distToSegmentSq(ball.x, ball.z, ax, az, b.x, b.z) < hitRSq) {
-          crushed = true;
-          break;
-        }
-        acc += segLen;
+        if (crushedBy) break;
       }
 
-      if (crushed) {
-        const kickerStr = ball.lastKicker && ball.lastKicker !== s
-          ? `${ball.lastKicker.name} 踢球碾死了 ${s.name}!`
-          : `${s.name} 被足球碾死!`;
+      if (crushedBy) {
+        const kickerStr = crushedBy.lastKicker && crushedBy.lastKicker !== s
+          ? `${crushedBy.lastKicker.name} 踢球碾死了 ${s.name}!`
+          : `${s.name} 被${crushedBy === extraBall ? '金球' : '足球'}碾死!`;
         s.die(`⚽💀 ${kickerStr}`, 'crushes');
       }
     }
@@ -800,8 +845,9 @@ export function ensureReplayPowerupMesh(idx) {
 const replayFoodPool = [];
 function ensureReplayFoodMesh(idx) {
   while (replayFoodPool.length <= idx) {
+    // 与实时食物完全同一几何体（scene.js 的 foodGeo = OctahedronGeometry(0.62, 1)）
     const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42, 8, 6),
+      foodGeo,
       new THREE.MeshLambertMaterial({ color: 0x4ade80, emissive: 0x4ade80, emissiveIntensity: 0.35 })
     );
     mesh.visible = false;
@@ -858,12 +904,13 @@ export function hideReplayPowerups() {
 
 export function recordReplayFrame() {
   state.replayBuffer.push({
-    b: [ball.x, ball.z, ball.r, ball.y, ball.vy],
-    eb: extraBall.active ? [extraBall.x, extraBall.z, extraBall.r, extraBall.y, extraBall.vy] : null,
+    // [x, z, r, y, vy, wx, wy, wz]：记录球的三维位置、竖直速度与真实三维自转角速度
+    b: [ball.x, ball.z, ball.r, ball.y, ball.vy, ball.wx, ball.wy, ball.wz],
+    eb: extraBall.active ? [extraBall.x, extraBall.z, extraBall.r, extraBall.y, extraBall.vy, extraBall.wx, extraBall.wy, extraBall.wz] : null,
     pus: state.powerups.map(p => [p.x, p.z, p.spec.color]),
     foods: state.foods.map(f => [f.x, f.z, f.value]),
     poops: state.poops.map(p => [p.x, p.z]),
-    blocks: state.severedBlocks.map(blk => [blk.x, blk.z, blk.ownerId]),
+    blocks: state.severedBlocks.map(blk => [blk.x, blk.z, blk.ownerId, (typeof blk.ry === 'number') ? blk.ry : (blk.mesh ? blk.mesh.rotation.y : 0)]),
     snakes: state.snakes.map(s => ({
       id: s.id, a: s.alive, x: s.x, z: s.z, d: s.dir, hd: s.headingIdx,
       pts: s.points.map(p => ({ x: p.x, z: p.z }))
@@ -872,9 +919,15 @@ export function recordReplayFrame() {
   if (state.replayBuffer.length > 150) state.replayBuffer.shift();
 }
 
-// 回放中按相邻帧位移让球真实滚动
-function rollReplayBall(mesh, r, prev, x, z) {
-  if (prev) {
+// 回放球体姿态：空中按记录的三维角速度自转（与实时一致）；贴地滚动按相邻帧水平位移无滑动滚动
+const REPLAY_DT = (1 / 60) * 0.4;
+function rollReplayBall(mesh, r, prev, x, y, z, wx, wy, wz) {
+  const spinMag = Math.hypot(wx || 0, wy || 0, wz || 0);
+  const airborne = y > r + 0.015;
+  if (airborne && spinMag > 0.05) {
+    _replayAxis.set(wx / spinMag, wy / spinMag, wz / spinMag);
+    mesh.rotateOnWorldAxis(_replayAxis, spinMag * REPLAY_DT);
+  } else if (prev) {
     const dx = x - prev.x, dz = z - prev.z;
     const d = Math.hypot(dx, dz);
     if (d > 1e-4 && d < 6 && r > 1e-3) {
@@ -882,7 +935,7 @@ function rollReplayBall(mesh, r, prev, x, z) {
       mesh.rotateOnWorldAxis(_replayAxis, d / r);
     }
   }
-  return { x, z };
+  return { x, y, z };
 }
 
 // 回放中摆放球：含真实飞行高度与贴地阴影
@@ -906,16 +959,22 @@ export function applyReplayFrame(frame) {
   const bx = rb[0], bz = rb[1], br = rb[2];
   const by = rb.length > 3 ? rb[3] : br;
   ball.vy = rb.length > 4 ? rb[4] : 0;
+  ball.wx = rb.length > 5 ? rb[5] : 0;
+  ball.wy = rb.length > 6 ? rb[6] : 0;
+  ball.wz = rb.length > 7 ? rb[7] : 0;
   placeReplayBall(ball, ballGroup, ballMesh, ball.shadow, ball.ring, bx, by, bz, br);
-  replayPrevBallPos = rollReplayBall(ballMesh, br, replayPrevBallPos, bx, bz);
+  replayPrevBallPos = rollReplayBall(ballMesh, br, replayPrevBallPos, bx, by, bz, ball.wx, ball.wy, ball.wz);
 
   if (frame.eb) {
     const eb = frame.eb;
     const ex = eb[0], ez = eb[1], er = eb[2];
     const ey = eb.length > 3 ? eb[3] : er;
     extraBall.vy = eb.length > 4 ? eb[4] : 0;
-    placeReplayBall(extraBall, extraBallGroup, extraBallMesh, extraBall.shadow, null, ex, ey, ez, er);
-    replayPrevExtraPos = rollReplayBall(extraBallMesh, er, replayPrevExtraPos, ex, ez);
+    extraBall.wx = eb.length > 5 ? eb[5] : 0;
+    extraBall.wy = eb.length > 6 ? eb[6] : 0;
+    extraBall.wz = eb.length > 7 ? eb[7] : 0;
+    placeReplayBall(extraBall, extraBallGroup, extraBallMesh, extraBall.shadow, extraBall.ring, ex, ey, ez, er);
+    replayPrevExtraPos = rollReplayBall(extraBallMesh, er, replayPrevExtraPos, ex, ey, ez, extraBall.wx, extraBall.wy, extraBall.wz);
   } else {
     extraBallGroup.visible = false;
     replayPrevExtraPos = null;
@@ -959,6 +1018,8 @@ export function applyReplayFrame(frame) {
     const fc = fval === 2 ? 0xfacc15 : 0x4ade80;
     m.material.color.setHex(fc);
     m.material.emissive.setHex(fc);
+    m.material.emissiveIntensity = fval === 2 ? 0.55 : 0.35;
+    m.rotation.y += 0.06;
   }
   for (let i = frameFoods.length; i < replayFoodPool.length; i++) replayFoodPool[i].visible = false;
 
@@ -971,13 +1032,14 @@ export function applyReplayFrame(frame) {
   }
   for (let i = framePoops.length; i < replayPoopPool.length; i++) replayPoopPool[i].visible = false;
 
-  // 断尾路障回放
+  // 断尾路障回放（含真实绕 Y 朝向）
   const frameBlocks = frame.blocks || [];
   for (let i = 0; i < frameBlocks.length; i++) {
-    const [blx, blz, ownerId] = frameBlocks[i];
+    const [blx, blz, ownerId, bry] = frameBlocks[i];
     const m = ensureReplayBlockMesh(i);
     m.visible = true;
     m.position.set(blx, 0.50, blz);
+    m.rotation.y = (typeof bry === 'number') ? bry : 0;
     const owner = state.snakes.find(x => x.id === ownerId);
     const bcol = owner ? owner.primaryHex : 0xfacc15;
     m.material.color.setHex(bcol);

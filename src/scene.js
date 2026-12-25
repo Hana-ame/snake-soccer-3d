@@ -331,16 +331,19 @@ export function buildStadium() {
   }
 }
 
-// Sudden Death shrinking red laser boundary rails
+// Sudden Death shrinking red laser boundary rails（与 physics.js 的激光碰撞盒一一对应：
+// 南北两条整段；东西两条在 |z| < GOAL_HALF_H 处留出球门口通道）
 export const shrinkGroup = new THREE.Group();
 shrinkGroup.visible = false;
 scene.add(shrinkGroup);
 const laserMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.82 });
 const laserN = new THREE.Mesh(new THREE.BoxGeometry(1, 1.4, 0.35), laserMat);
 const laserS = new THREE.Mesh(new THREE.BoxGeometry(1, 1.4, 0.35), laserMat);
-const laserW = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
-const laserE = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
-shrinkGroup.add(laserN, laserS, laserW, laserE);
+const laserWn = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
+const laserWs = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
+const laserEn = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
+const laserEs = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.4, 1), laserMat);
+shrinkGroup.add(laserN, laserS, laserWn, laserWs, laserEn, laserEs);
 
 export function updateShrinkVisuals() {
   if (!state.suddenDeath || state.shrinkInset <= 0.05) {
@@ -350,10 +353,17 @@ export function updateShrinkVisuals() {
   shrinkGroup.visible = true;
   const aw = Math.max(12, state.HALF_W - state.shrinkInset);
   const ah = Math.max(8, state.HALF_H - state.shrinkInset * 0.72);
-  laserN.scale.set(aw * 2, 1, 1); laserN.position.set(0, 0.75, -ah);
-  laserS.scale.set(aw * 2, 1, 1); laserS.position.set(0, 0.75, ah);
-  laserW.scale.set(1, 1, ah * 2); laserW.position.set(-aw, 0.75, 0);
-  laserE.scale.set(1, 1, ah * 2); laserE.position.set(aw, 0.75, 0);
+  const GH = state.GOAL_HALF_H;
+  laserN.scale.set(aw * 2 + 0.7, 1, 1); laserN.position.set(0, 0.75, -ah - 0.175);
+  laserS.scale.set(aw * 2 + 0.7, 1, 1); laserS.position.set(0, 0.75, ah + 0.175);
+  const segLen = Math.max(0.001, ah - GH);
+  const zc = (ah + GH) / 2;
+  const showSeg = ah > GH + 0.01;
+  for (const [mesh, sx, sz] of [[laserWn, -1, -1], [laserWs, -1, 1], [laserEn, 1, -1], [laserEs, 1, 1]]) {
+    mesh.visible = showSeg;
+    mesh.scale.set(1, 1, segLen);
+    mesh.position.set(sx * (aw + 0.175), 0.75, sz * zc);
+  }
 }
 
 export function updateFieldSizeButtons() {

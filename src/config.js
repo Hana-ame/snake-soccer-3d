@@ -30,6 +30,7 @@ export const DIRS = [
 // 操控目标永远锁定为四向之一（DIRS：右/下/左/上），蛇不会沿任意角度直线走。
 // 换向不是瞬间 90° 甩头：按固定转弯半径 TURN_RADIUS 逐帧打方向（ω = v / R），走真实圆弧；
 // 转弯途中航向量化在 DIR_COUNT 格细网格上（每格 3°），让撞球的法向/切向连续变化（切削球）且蛇身圆弧对齐。
+// 每帧总转角可能超过 3°（冲刺时更大），Snake.update 会把一帧切成若干 ≤3° 的子步积分：每个 3° 格都真实推进并写入蛇身折线。
 // 位置是连续坐标（没有粗格子，也不存在贴格子才能转弯的限制）：任意位置都能发起转向，
 // 圆弧每变 3° 就把真实位置写入蛇身折线（弧长 ≈ 1.5×3° ≈ 0.08）。
 export const DIR_COUNT = 120;
@@ -85,6 +86,9 @@ export const CAGE_HEIGHT = 12.0;              // 笼式围网高度（真实几�
 export const WALL_THICKNESS = 0.8;            // 围墙厚度（与 scene.js wallT 一致）
 export const NET_THICKNESS = 0.12;            // 球网厚度（后网/侧网/顶网）
 export const BUMPER_HEIGHT = 2.2;             // 弹珠台弹柱高度（与 scene.js 圆柱一致）
+export const BUMPER_RESTITUTION = 1.32;       // 弹柱主动蓄能材料恢复系数（>1，沿三维接触法线反射，无额外加速度项）
+export const BLOCK_RESTITUTION = 0.55;        // 断尾路障被球击碎瞬间的接触恢复系数（沿真实接触法线反弹）
+export const LASER_RESTITUTION = 0.90;        // 缩圈激光护栏的恢复系数
 
 export const MATCH_DURATION = 120;
 
@@ -154,8 +158,3 @@ if (score > bestScore) { bestScore = score; bestDir = c.d; }
 
 const boost = me.canBoost && behindBall && Math.hypot(ball.x - me.x, ball.z - me.z) < 8;
 return { dir: bestDir, boost };`;
-
-const aiConfig = {
-  blue: { preset: 'balanced', iq: 3, aggression: 65, boostFreq: 50, defense: 45, useCode: false, code: DEFAULT_CUSTOM_AI_CODE, compiledFn: null, lastError: '' },
-  red:  { preset: 'balanced', iq: 3, aggression: 65, boostFreq: 50, defense: 45, useCode: false, code: DEFAULT_CUSTOM_AI_CODE, compiledFn: null, lastError: '' }
-};

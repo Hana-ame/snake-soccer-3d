@@ -33,7 +33,8 @@ function isPhysicalPortrait() {
 function isStandalone() {
   return !!(window.matchMedia && (
     window.matchMedia('(display-mode: standalone)').matches ||
-    window.matchMedia('(display-mode: minimal-ui)').matches
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    window.matchMedia('(display-mode: fullscreen)').matches
   )) || window.navigator.standalone === true;
 }
 

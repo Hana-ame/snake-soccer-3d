@@ -1,11 +1,13 @@
 // ==================== 主入口：比赛流程与 60Hz 固定步长模拟/渲染循环 ====================
 import {
-  FIELD_PRESETS, FINE_DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT, SNAKE_HEAD_CENTER_Y
+  FIELD_PRESETS, FINE_DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT, SNAKE_HEAD_CENTER_Y, SNAKE_HEAD_R,
+  TURN_RADIUS, DIR_STEP, DIR_COUNT, BALL_BASE_R, BALL_GRAVITY, BALL_BOUNCE_MIN_VY, BALL_GROUND_RESTITUTION
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
 import {
   scene, camera, renderer, ballGroup, ballMesh, ballRing,
+  extraBallGroup, extraBallMesh, extraBallRing,
   buildStadium, updateShrinkVisuals, updateCamera
 } from './scene.js';
 import { clearEntities, spawnTeams, spawnFood, spawnPowerup, updateParticles } from './entities.js';
@@ -265,6 +267,43 @@ export function pumpSimulation() {
 let lastTime = performance.now();
 let animId = null;
 
+const _guestAxis = new THREE.Vector3();
+// 房客端两帧快照之间的球体预测：水平匀速 + 竖直重力/落地反弹，并复刻实时的高度、贴地阴影与三维自转
+function extrapolateGuestBall(b, mesh, group, shadow, ring, dt) {
+  b.x += b.vx * dt;
+  b.z += b.vz * dt;
+  if (b.y > b.r || b.vy > 0) {
+    b.vy -= BALL_GRAVITY * dt;
+    b.y += b.vy * dt;
+    if (b.y <= b.r) {
+      b.y = b.r;
+      if (b.vy < -BALL_BOUNCE_MIN_VY) b.vy = -b.vy * BALL_GROUND_RESTITUTION;
+      else b.vy = 0;
+    }
+  } else {
+    b.y = b.r;
+    if (b.vy < 0) b.vy = 0;
+  }
+  group.position.set(b.x, b.y, b.z);
+  const airH = Math.max(0, b.y - b.r);
+  if (shadow) {
+    shadow.position.y = 0.03 - b.y;
+    shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - airH * 0.055));
+  }
+  if (ring) ring.position.y = 0.08 - b.y;
+  const spinMag = Math.hypot(b.wx, b.wy, b.wz);
+  if (airH > 0.015 && spinMag > 0.05) {
+    _guestAxis.set(b.wx / spinMag, b.wy / spinMag, b.wz / spinMag);
+    mesh.rotateOnWorldAxis(_guestAxis, spinMag * dt);
+  } else {
+    const bSpd = Math.hypot(b.vx, b.vz);
+    if (bSpd > 0.05 && b.r > 1e-3) {
+      _guestAxis.set(b.vz, 0, -b.vx).normalize();
+      mesh.rotateOnWorldAxis(_guestAxis, (bSpd * dt) / b.r);
+    }
+  }
+}
+
 export function animate(now) {
   animId = requestAnimationFrame(animate);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -276,23 +315,44 @@ export function animate(now) {
 
   if (state.gameState === 'playing' && state.controlMode === 'online' && net.role === 'guest') {
     // Guest client: smooth visual extrapolation between 60Hz host snapshots
-    ball.x += ball.vx * dt;
-    ball.z += ball.vz * dt;
-    ballGroup.position.set(ball.x, ball.r, ball.z);
+    extrapolateGuestBall(ball, ballMesh, ballGroup, ball.shadow, ball.ring, dt);
+    if (extraBall.active) extrapolateGuestBall(extraBall, extraBallMesh, extraBallGroup, extraBall.shadow, extraBallRing, dt);
     const bSpd = Math.hypot(ball.vx, ball.vz);
-    if (bSpd > 0.05) {
-      const axis = new THREE.Vector3(ball.vz, 0, -ball.vx).normalize();
-      ballMesh.rotateOnWorldAxis(axis, (bSpd * dt) / ball.r);
-    }
     ballRing.material.opacity = bSpd > 2.2 ? Math.min(0.85, (bSpd - 2.2) / 14) : 0;
     for (const s of state.snakes) {
       if (!s.alive) continue;
-      const dVec = FINE_DIRS[s.headingIdx] || FINE_DIRS[0];
       const spd = s.currentSpeed || SNAKE_BASE_SPEED;
-      s.x += dVec.x * spd * dt;
-      s.z += dVec.z * spd * dt;
-      if (s.points.length > 0) { s.points[0].x = s.x; s.points[0].z = s.z; }
+      const mine = s.controller === net.myId;
+      if (mine) {
+        // 自己的蛇按与主机相同的转弯半径做本地转向预测（不丢失转向）
+        const targetAngle = FINE_DIRS[s.steerTarget].angle;
+        let dAng = targetAngle - s.headingAngle;
+        dAng = ((dAng + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+        if (Math.abs(dAng) > 1e-7) {
+          const maxStep = (spd / TURN_RADIUS) * dt;
+          s.headingAngle = (((s.headingAngle + Math.max(-maxStep, Math.min(maxStep, dAng))) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+          s.headingIdx = Math.round(s.headingAngle / DIR_STEP) % DIR_COUNT;
+        }
+        s.visualAngle = FINE_DIRS[s.headingIdx].angle;
+      }
+      const dVec = FINE_DIRS[s.headingIdx] || FINE_DIRS[0];
+      const pad = SNAKE_HEAD_R + 0.15;
+      const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
+      const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
+      const prevX = s.x, prevZ = s.z;
+      s.x = Math.max(-boundW + pad, Math.min(boundW - pad, s.x + dVec.x * spd * dt));
+      s.z = Math.max(-boundH + pad, Math.min(boundH - pad, s.z + dVec.z * spd * dt));
+      if (s.points.length > 0) {
+        if (mine && s.headingIdx !== s.lastPathHeading && Math.hypot(s.x - prevX, s.z - prevZ) > 1e-5) {
+          s.points[0] = { x: prevX, z: prevZ };
+          s.points.splice(1, 0, { x: prevX, z: prevZ });
+          s.lastPathHeading = s.headingIdx;
+        }
+        s.points[0].x = s.x; s.points[0].z = s.z;
+      }
+      s.rebuildContinuousBody();
       s.headGroup.position.set(s.x, SNAKE_HEAD_CENTER_Y, s.z);
+      s.headGroup.rotation.y = -s.visualAngle;
     }
     for (const f of state.foods) {
       f.mesh.rotation.y += 2.2 * dt;

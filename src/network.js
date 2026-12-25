@@ -5,7 +5,7 @@ import {
 } from './config.js';
 import { state, net, aiConfig, defaultNick, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
-import { scene, ballGroup, extraBallGroup, setFieldSize, setFieldTheme, updateShrinkVisuals } from './scene.js';
+import { scene, ballGroup, extraBallGroup, setFieldSize, setFieldTheme, updateShrinkVisuals, buildStadium } from './scene.js';
 import { spawnFood, createPoopMesh } from './entities.js';
 
 export function getMyNickname() {
@@ -335,9 +335,6 @@ export function handleHostMessage(pid, msg) {
   } else if (msg.t === 'turn') {
     const s = state.snakes.find(x => x.controller === pid);
     if (s && s.alive) s.requestTurn(msg.dir, true);
-  } else if (msg.t === 'steer') {
-    const s = state.snakes.find(x => x.controller === pid);
-    if (s && s.alive) s.requestSteer(msg.fi);
   } else if (msg.t === 'sever') {
     const s = state.snakes.find(x => x.controller === pid);
     if (s && s.alive) s.severTail();
@@ -367,8 +364,31 @@ export function broadcastStateToGuest() {
       Math.round(ball.vz * 100) / 100,
       Math.round(ball.r * 100) / 100,
       Math.round(ball.y * 100) / 100,
-      Math.round(ball.vy * 100) / 100
+      Math.round(ball.vy * 100) / 100,
+      Math.round(ball.wx * 100) / 100,
+      Math.round(ball.wy * 100) / 100,
+      Math.round(ball.wz * 100) / 100
     ],
+    eb: extraBall.active ? [
+      Math.round(extraBall.x * 100) / 100,
+      Math.round(extraBall.z * 100) / 100,
+      Math.round(extraBall.r * 100) / 100,
+      Math.round(extraBall.y * 100) / 100,
+      Math.round(extraBall.vy * 100) / 100,
+      Math.round(extraBall.vx * 100) / 100,
+      Math.round(extraBall.vz * 100) / 100,
+      Math.round(extraBall.wx * 100) / 100,
+      Math.round(extraBall.wy * 100) / 100,
+      Math.round(extraBall.wz * 100) / 100
+    ] : null,
+    sd: state.suddenDeath ? 1 : 0,
+    si: Math.round(state.shrinkInset * 100) / 100,
+    gh: state.GOAL_HALF_H,
+    blocks: state.severedBlocks.map(blk => {
+      const ry = (typeof blk.ry === 'number') ? blk.ry : (blk.mesh ? blk.mesh.rotation.y : 0);
+      const col = blk.mesh && blk.mesh.material && blk.mesh.material.color ? blk.mesh.material.color.getHex() : 0xfacc15;
+      return [Math.round(blk.x * 100) / 100, Math.round(blk.z * 100) / 100, Math.round(ry * 1000) / 1000, col];
+    }),
     snakes: state.snakes.map(s => ({
       id: s.id,
       a: s.alive ? 1 : 0,
@@ -477,11 +497,27 @@ export function applyGuestSnapshot(st) {
   state.freezeTeamTimer.blue = st.ftb;
   state.freezeTeamTimer.red = st.ftr;
 
+  // 缩圈加时赛 / 激光护栏 / 球门大小同步（让房客端与房主物理边界、视觉一致）
+  const newSD = !!st.sd;
+  const newSI = st.si || 0;
+  if (state.suddenDeath !== newSD || Math.abs(state.shrinkInset - newSI) > 1e-4) {
+    state.suddenDeath = newSD;
+    state.shrinkInset = newSI;
+    updateShrinkVisuals();
+  }
+  if (typeof st.gh === 'number' && Math.abs(state.GOAL_HALF_H - st.gh) > 1e-4) {
+    state.GOAL_HALF_H = st.gh;
+    buildStadium();
+  }
+
   ball.x = st.ball[0]; ball.z = st.ball[1];
   ball.vx = st.ball[2]; ball.vz = st.ball[3];
   ball.r = st.ball[4];
   ball.y = st.ball.length > 5 ? st.ball[5] : ball.r;
   ball.vy = st.ball.length > 6 ? st.ball[6] : 0;
+  ball.wx = st.ball.length > 7 ? st.ball[7] : 0;
+  ball.wy = st.ball.length > 8 ? st.ball[8] : 0;
+  ball.wz = st.ball.length > 9 ? st.ball[9] : 0;
   if (ball.y < ball.r) ball.y = ball.r;
   ballGroup.scale.setScalar(ball.r / BALL_BASE_R);
   ballGroup.position.set(ball.x, ball.y, ball.z);
@@ -489,16 +525,41 @@ export function applyGuestSnapshot(st) {
     ball.shadow.position.y = 0.03 - ball.y;
     ball.shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - Math.max(0, ball.y - ball.r) * 0.055));
   }
+  if (ball.ring) ball.ring.position.y = 0.08 - ball.y;
+
+  // 双球金球同步（位置/速度/三维自转/高度），房客不再只看到一只球
+  if (st.eb) {
+    extraBall.active = true;
+    extraBall.x = st.eb[0]; extraBall.z = st.eb[1]; extraBall.r = st.eb[2];
+    extraBall.y = st.eb[3]; extraBall.vy = st.eb[4];
+    extraBall.vx = st.eb[5]; extraBall.vz = st.eb[6];
+    extraBall.wx = st.eb[7] || 0; extraBall.wy = st.eb[8] || 0; extraBall.wz = st.eb[9] || 0;
+    if (extraBall.y < extraBall.r) extraBall.y = extraBall.r;
+    extraBall.mesh.visible = true;
+    extraBall.meshGroup.visible = true;
+    extraBall.meshGroup.scale.setScalar(extraBall.r / BALL_BASE_R);
+    extraBall.meshGroup.position.set(extraBall.x, extraBall.y, extraBall.z);
+    if (extraBall.shadow) {
+      extraBall.shadow.position.y = 0.03 - extraBall.y;
+      extraBall.shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - Math.max(0, extraBall.y - extraBall.r) * 0.055));
+    }
+    if (extraBall.ring) extraBall.ring.position.y = 0.08 - extraBall.y;
+  } else if (extraBall.active) {
+    extraBall.deactivate();
+  }
 
   for (const sn of st.snakes) {
     const s = state.snakes.find(x => x.id === sn.id);
     if (!s) continue;
+    const mine = s.controller === net.myId;
+    const mySteerTarget = s.steerTarget;
     s.alive = !!sn.a;
     s.x = sn.x; s.z = sn.z;
     s.dir = sn.d;
     s.headingIdx = (typeof sn.hd === 'number') ? sn.hd : fineIndexFromCardinal(sn.d);
     s.headingAngle = FINE_DIRS[s.headingIdx].angle;
-    s.steerTarget = s.headingIdx;
+    // 自己的蛇保留本地转向意图（不拿快照 headingIdx 覆盖 steerTarget），避免打断客户端转向预测
+    s.steerTarget = mine ? mySteerTarget : s.headingIdx;
     s.lastPathHeading = s.headingIdx;
     s.visualAngle = s.headingAngle;
     s.boosting = !!sn.b;
@@ -564,6 +625,28 @@ export function applyGuestSnapshot(st) {
       state.powerups[i].mesh.position.x = px;
       state.powerups[i].mesh.position.z = pz;
     }
+  }
+
+  // 断尾路障同步（位置 + 绕 Y 朝向 + 颜色）
+  const gBlocks = st.blocks || [];
+  while (state.severedBlocks.length > gBlocks.length) {
+    const blk = state.severedBlocks.pop();
+    if (blk.mesh) scene.remove(blk.mesh);
+  }
+  for (let i = 0; i < gBlocks.length; i++) {
+    const [bx, bz, bry, col] = gBlocks[i];
+    if (!state.severedBlocks[i]) {
+      const mat = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.25 });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.92, 1.12), mat);
+      scene.add(mesh);
+      state.severedBlocks[i] = { x: bx, z: bz, r: 0.72, ry: bry || 0, mesh, age: 0, maxAge: 99, ownerId: '', safeTimer: 0 };
+    }
+    const blk = state.severedBlocks[i];
+    blk.x = bx; blk.z = bz; blk.ry = bry || 0;
+    blk.mesh.position.set(bx, 0.50, bz);
+    blk.mesh.rotation.y = blk.ry;
+    blk.mesh.material.color.setHex(col);
+    blk.mesh.material.emissive.setHex(col);
   }
 
   hooks.updateHUD();

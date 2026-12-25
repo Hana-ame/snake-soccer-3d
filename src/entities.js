@@ -159,8 +159,10 @@ export class Snake {
 
     this.primaryHex = this.team === 'blue' ? 0x38bdf8 : 0xf43f5e;
     this.secondaryHex = this.team === 'blue' ? 0x0369a1 : 0xbe123c;
-    if (this.controller === 'p1') this.primaryHex = 0x0ea5e9;
-    if (this.controller === 'p2') this.primaryHex = 0xfb7185;
+    // 本地玩家高亮色必须跟随所属队伍：蓝队亮蓝、红队亮红（之前 p1 一律强制蓝色，导致选红方/加入红方时蛇变蓝）
+    if (this.controller === 'p1' || this.controller === 'p2') {
+      this.primaryHex = this.team === 'blue' ? 0x0ea5e9 : 0xfb7185;
+    }
 
     this.cPrimary = new THREE.Color(this.primaryHex);
     this.cSecondary = new THREE.Color(this.secondaryHex);
@@ -607,13 +609,14 @@ export class Snake {
           emissive: this.primaryHex,
           emissiveIntensity: 0.25
         });
+        const ry = Math.random() * 0.6;
         const mesh = new THREE.Mesh(blkGeo, blkMat);
         mesh.position.set(bx, 0.50, bz);
-        mesh.rotation.y = Math.random() * 0.6;
+        mesh.rotation.y = ry;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         scene.add(mesh);
-        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, mesh, age: 0, maxAge: 14, ownerId: this.id, safeTimer: 0.65 });
+        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, ry, mesh, age: 0, maxAge: 14, ownerId: this.id, safeTimer: 0.65 });
         nextDrop += 1.25;
       }
       acc += segLen;
@@ -743,59 +746,76 @@ export class Snake {
     if (frozen) speed *= 0.62;
     this.currentSpeed = speed;
 
-    // ===== 真实转向：按固定转弯半径 R 逐帧打方向（ω = v / R 走真实圆弧），航向量化到 DIR_COUNT 格细网格 =====
+    // ===== 真实转向 + 细网格子步积分：固定转弯半径 R（ω = v / R 走真实圆弧），航向量化到 DIR_COUNT 格（每格 3°）=====
+    // 一帧总转角可能超过 3°（冲刺时更大），因此按 ≤3° 切成若干子步：每个子步转 ≤DIR_STEP、沿该细网格航向推进，
+    // 每个 3° 格变化都把真实位置写入蛇身折线——整段圆弧上每一格 3° 都有采样点，撞击法向/切向逐格连续变化（切削球）。
     const targetAngle = FINE_DIRS[this.steerTarget].angle;
     let dAng = targetAngle - this.headingAngle;
     dAng = ((dAng + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-    if (Math.abs(dAng) > 1e-7) {
-      const maxStep = (speed / TURN_RADIUS) * dt;
-      this.headingAngle += Math.max(-maxStep, Math.min(maxStep, dAng));
-      this.headingAngle = ((this.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-    }
-    this.headingIdx = Math.round(this.headingAngle / DIR_STEP) % DIR_COUNT;
-    this.dir = cardinalFromFine(this.headingIdx);
-    this.visualAngle = FINE_DIRS[this.headingIdx].angle;
-    const d = FINE_DIRS[this.headingIdx];
+    const maxStep = (speed / TURN_RADIUS) * dt;
+    const turnStep = Math.abs(dAng) > 1e-7 ? Math.max(-maxStep, Math.min(maxStep, dAng)) : 0;
+    const subCount = Math.max(1, Math.ceil(Math.abs(turnStep) / (DIR_STEP * 0.999)));
+    const subTurn = turnStep / subCount;
+    const subDist = (speed * dt) / subCount;
     const pad = SNAKE_HEAD_R + 0.15;
     const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
     const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
-    let nextX = Math.max(-boundW + pad, Math.min(boundW - pad, this.x + d.x * speed * dt));
-    let nextZ = Math.max(-boundH + pad, Math.min(boundH - pad, this.z + d.z * speed * dt));
-
-    // Keep snakes out of pinball bumper pillars
-    for (const bmp of state.bumpers) {
-      const dx = nextX - bmp.x, dz = nextZ - bmp.z;
-      const dist = Math.hypot(dx, dz);
-      const minD = bmp.r + SNAKE_HEAD_R + 0.08;
-      if (dist < minD && dist > 1e-5) {
-        nextX = bmp.x + (dx / dist) * minD;
-        nextZ = bmp.z + (dz / dist) * minD;
-      }
-    }
-
-    // 自咬保护（玩家控制的蛇：p1 / p2 / 联机玩家）：禁止咬到自己——下一位置会压到自己蛇身时，
-    // 参照撞边一样原地停下（位置不推进，vx/vz=0），航向仍可继续打方向，转开后就能走；不会死亡。
-    // AI 蛇不在此列，自咬照常死亡（由 physics.js 负责判定）。
-    if (this.controller !== 'ai' && this.hitsOwnBody(nextX, nextZ)) {
-      nextX = this.x;
-      nextZ = this.z;
-    }
-
     const prevX = this.x, prevZ = this.z;
-    const moved = Math.hypot(nextX - this.x, nextZ - this.z);
-    this.vx = dt > 1e-5 ? (nextX - this.x) / dt : 0;
-    this.vz = dt > 1e-5 ? (nextZ - this.z) / dt : 0;
-    this.x = nextX;
-    this.z = nextZ;
+    let movedTotal = 0;
 
-    if (moved > 1e-5) {
-      this.turnDistAccum += moved;
-      this.points[0] = { x: this.x, z: this.z };
-      // 细网格航向每变一格，就把上一帧的真实位置作为转折点写入蛇身折线：有宽度的蛇身沿真实转弯圆弧对齐
-      if (this.headingIdx !== this.lastPathHeading) {
-        this.points.splice(1, 0, { x: prevX, z: prevZ });
-        this.lastPathHeading = this.headingIdx;
+    for (let sub = 0; sub < subCount; sub++) {
+      if (subTurn !== 0) {
+        this.headingAngle += subTurn;
+        this.headingAngle = ((this.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
       }
+      const hidx = Math.round(this.headingAngle / DIR_STEP) % DIR_COUNT;
+      const dd = FINE_DIRS[hidx];
+      let nextX = Math.max(-boundW + pad, Math.min(boundW - pad, this.x + dd.x * subDist));
+      let nextZ = Math.max(-boundH + pad, Math.min(boundH - pad, this.z + dd.z * subDist));
+
+      // Keep snakes out of pinball bumper pillars
+      for (const bmp of state.bumpers) {
+        const dx = nextX - bmp.x, dz = nextZ - bmp.z;
+        const dist = Math.hypot(dx, dz);
+        const minD = bmp.r + SNAKE_HEAD_R + 0.08;
+        if (dist < minD && dist > 1e-5) {
+          nextX = bmp.x + (dx / dist) * minD;
+          nextZ = bmp.z + (dz / dist) * minD;
+        }
+      }
+
+      // 自咬保护（玩家控制的蛇：p1 / p2 / 联机玩家）：禁止咬到自己——下一步会压到自己蛇身时，
+      // 参照撞边一样原地停下（位置不推进），航向仍可在后续子步继续打方向，转开后就能走；不会死亡。
+      // AI 蛇不在此列，自咬照常死亡（由 physics.js 负责判定）。
+      if (this.controller !== 'ai' && this.hitsOwnBody(nextX, nextZ)) {
+        nextX = this.x;
+        nextZ = this.z;
+      }
+
+      const stepMoved = Math.hypot(nextX - this.x, nextZ - this.z);
+      if (stepMoved > 1e-6) {
+        // 细网格航向每变一格（≤3°），把当前真实位置作为转折点写入蛇身折线：有宽度的蛇身沿真实转弯圆弧对齐
+        if (hidx !== this.lastPathHeading) {
+          this.points[0] = { x: this.x, z: this.z };
+          this.points.splice(1, 0, { x: this.x, z: this.z });
+          this.lastPathHeading = hidx;
+        }
+        this.x = nextX;
+        this.z = nextZ;
+        this.points[0] = { x: this.x, z: this.z };
+        movedTotal += stepMoved;
+      }
+    }
+
+    this.headingAngle = ((this.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    this.headingIdx = Math.round(this.headingAngle / DIR_STEP) % DIR_COUNT;
+    this.dir = cardinalFromFine(this.headingIdx);
+    this.visualAngle = FINE_DIRS[this.headingIdx].angle;
+    this.vx = dt > 1e-5 ? (this.x - prevX) / dt : 0;
+    this.vz = dt > 1e-5 ? (this.z - prevZ) / dt : 0;
+
+    if (movedTotal > 1e-5) {
+      this.turnDistAccum += movedTotal;
     } else {
       this.turnDistAccum = 1.0;
     }

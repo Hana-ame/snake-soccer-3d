@@ -574,21 +574,20 @@ function handleJoyMove(clientX, clientY) {
   let dx = clientX - cx;
   let dz = clientY - cy;
   const d = Math.hypot(dx, dz);
-  if (d > maxR) {
-    dx = (dx / d) * maxR;
-    dz = (dz / d) * maxR;
-  }
-  joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dz}px))`;
 
+  // 摇杆同样严格四向锁定：按主轴吸附到 右/下/左/上 四向之一，摇杆帽也只沿这四条轴显示（没有任何任意角度/斜向输出）
   if (d > maxR * 0.18) {
-    // 四向锁定：按主轴取右/下/左/上四向之一（不是任意角度）
     const dir = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 2) : (dz > 0 ? 1 : 3);
+    const AX = [1, 0, -1, 0], AZ = [0, 1, 0, -1];
+    const knobR = maxR * 0.72;
+    joyKnob.style.transform = `translate(calc(-50% + ${AX[dir] * knobR}px), calc(-50% + ${AZ[dir] * knobR}px))`;
     if (dir !== touchJoy.dir) {
       touchJoy.dir = dir;
       touchJoy.dirIdx = fineIndexFromCardinal(dir);
       triggerLocalTurn(dir);
     }
   } else {
+    joyKnob.style.transform = 'translate(-50%, -50%)';
     touchJoy.dir = null;
     touchJoy.dirIdx = null;
   }
