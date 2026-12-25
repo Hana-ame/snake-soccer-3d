@@ -161,7 +161,8 @@ export class Snake {
     const isLocalMe = this.controller === 'p1' || this.controller === 'p2' ||
       (state.controlMode === 'online' && this.controller === net.myId);
     if (isLocalMe) {
-      this.primaryHex = this.team === 'blue' ? 0x0ea5e9 : 0xfb7185;
+      // 本地红方必须用明确的红色（0xf43f5e，与红队主色一致），不能用偏粉的 0xfb7185
+      this.primaryHex = this.team === 'blue' ? 0x0ea5e9 : 0xf43f5e;
     }
 
     this.cPrimary = new THREE.Color(this.primaryHex);
@@ -226,8 +227,9 @@ export class Snake {
     this.playerArrow = null;
     if (this.controller !== 'ai') {
       const isLocalMe = (state.controlMode === 'online' ? this.controller === net.myId : (this.controller === 'p1' || this.controller === 'p2'));
+      // 本地玩家光环/头顶箭头颜色跟随所属队伍：本地红方整条蛇（蛇头/蛇身/光环/箭头）都是红色 0xf43f5e
       const haloColor = isLocalMe
-        ? (this.controller === 'p2' ? 0xfb7185 : 0xfacc15)
+        ? (this.team === 'red' ? 0xf43f5e : (this.controller === 'p2' ? 0xfb7185 : 0xfacc15))
         : (this.team === 'blue' ? 0x38bdf8 : 0xf43f5e);
 
       this.playerHalo = new THREE.Group();

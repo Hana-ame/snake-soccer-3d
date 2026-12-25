@@ -1,11 +1,11 @@
 // ==================== Service Worker：PWA 离线应用外壳 ====================
 // 策略：
 //   - 页面导航：网络优先，断网回退缓存（在线时总能看到最新版本）
-//   - 同源静态资源：Stale-While-Revalidate（先秒开缓存，后台静默更新）
+//   - 同源静态资源：网络优先，断网回退缓存（在线时立即拿到新版本，不再因 stale-while-revalidate 延迟一整个版本）
 //   - CDN 依赖脚本/字体：缓存优先（离线也能打开游戏）
 //   - 其它跨域请求（如 PeerJS 信令服务器）：完全放行，不缓存
 
-const CACHE_VERSION = 'v15';
+const CACHE_VERSION = 'v16';
 const CACHE_NAME = `snake-soccer-3d-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -109,7 +109,7 @@ self.addEventListener('fetch', event => {
     if (req.mode === 'navigate') {
       event.respondWith(networkFirstNavigation(req));
     } else {
-      event.respondWith(staleWhileRevalidate(event));
+      event.respondWith(networkFirstAsset(req));
     }
     return;
   }
@@ -140,24 +140,17 @@ async function networkFirstNavigation(req) {
   }
 }
 
-function staleWhileRevalidate(event) {
-  const req = event.request;
-  const network = caches.open(CACHE_NAME).then(cache =>
-    fetch(req)
-      .then(res => {
-        if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
-        return res;
-      })
-      .catch(() => null)
-  );
-  // 注册为 waitUntil，避免浏览器在后台更新完成前提前回收 Service Worker
-  event.waitUntil(network);
-
-  return caches.open(CACHE_NAME).then(cache =>
-    cache.match(req, { ignoreSearch: true }).then(cached =>
-      cached || network.then(res => res || new Response('', { status: 504, statusText: 'Offline' }))
-    )
-  );
+async function networkFirstAsset(req) {
+  const cache = await caches.open(CACHE_NAME);
+  try {
+    const fresh = await fetch(req);
+    if (fresh && fresh.ok) cache.put(req, fresh.clone()).catch(() => {});
+    return fresh;
+  } catch (_) {
+    const cached = await cache.match(req, { ignoreSearch: true });
+    if (cached) return cached;
+    return new Response('', { status: 504, statusText: 'Offline' });
+  }
 }
 
 async function cacheFirstCrossOrigin(req) {

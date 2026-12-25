@@ -260,7 +260,17 @@ export function registerServiceWorker() {
   if (!isSecureOrigin()) return;
 
   // 不等待 window.load：尽早并行安装 Service Worker，缩短首访可安装/可离线的等待时间
-  navigator.serviceWorker.register('./sw.js', { scope: './' }).then(() => {
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || window.__swAutoReloaded) return;
+    window.__swAutoReloaded = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).then(reg => {
+    // 页面重新可见时主动检查 sw.js 更新，部署新版本后不用反复等浏览器自己轮询
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
     // 激活完成后通知 Service Worker 在后台预热 CDN 脚本缓存，保证首次访问后断网也能打开
     return navigator.serviceWorker.ready;
   }).then(reg => {

@@ -21,6 +21,18 @@
       window.dispatchEvent(new Event('pwa:install-available'));
     });
   </script>
+  <script>
+    // Service Worker 新版本接管后自动刷新一次：避免旧 SW 缓存让新版本延迟生效
+    (function () {
+      if (!('serviceWorker' in navigator)) return;
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || window.__swAutoReloaded) return;
+        window.__swAutoReloaded = true;
+        location.reload();
+      });
+    })();
+  </script>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
