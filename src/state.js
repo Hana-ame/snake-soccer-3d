@@ -94,16 +94,16 @@ export const net = {
 
 export const keys = {};
 export const inputState = { p1Boost: false, p2Boost: false };
-export const touchJoy = { active: false, dir: null };
+export const touchJoy = { active: false, dir: null, dirIdx: null };
 
 export const ball = {
-  x: 0, z: 0, y: BALL_BASE_R, vx: 0, vz: 0, vy: 0, spin: 0, idleTimer: 0, r: BALL_BASE_R,
+  x: 0, z: 0, y: BALL_BASE_R, vx: 0, vz: 0, vy: 0, wx: 0, wy: 0, wz: 0, idleTimer: 0, r: BALL_BASE_R,
   lastKicker: null,
   meshGroup: null, mesh: null, ring: null, shadow: null,
   reset() {
     this.x = 0; this.z = 0; this.y = BALL_BASE_R;
     this.vx = 0; this.vz = 0; this.vy = 0;
-    this.spin = 0;
+    this.wx = 0; this.wy = 0; this.wz = 0;
     this.idleTimer = 0;
     this.r = BALL_BASE_R;
     this.lastKicker = null;
@@ -112,12 +112,12 @@ export const ball = {
 };
 
 export const extraBall = {
-  active: false, x: 0, z: 0, y: BALL_BASE_R, vx: 0, vz: 0, vy: 0, spin: 0, idleTimer: 0, r: BALL_BASE_R,
+  active: false, x: 0, z: 0, y: BALL_BASE_R, vx: 0, vz: 0, vy: 0, wx: 0, wy: 0, wz: 0, idleTimer: 0, r: BALL_BASE_R,
   lastKicker: null,
   meshGroup: null, mesh: null, ring: null, shadow: null,
   deactivate() {
     this.active = false;
-    this.vx = 0; this.vz = 0; this.vy = 0; this.spin = 0; this.idleTimer = 0;
+    this.vx = 0; this.vz = 0; this.vy = 0; this.wx = 0; this.wy = 0; this.wz = 0; this.idleTimer = 0;
     this.y = BALL_BASE_R;
     if (this.mesh) this.mesh.visible = true;
     if (this.ring) { this.ring.material.color.setHex(0xfacc15); this.ring.material.opacity = 0.65; }

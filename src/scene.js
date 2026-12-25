@@ -1,5 +1,5 @@
 // ==================== Three.js 3D 场景、球场皮肤、缩圈围栏与镜头 ====================
-import { FIELD_PRESETS, FIELD_THEMES, GOAL_DEPTH, POST_R, BALL_BASE_R, GOAL_HEIGHT } from './config.js';
+import { FIELD_PRESETS, FIELD_THEMES, GOAL_DEPTH, POST_R, BALL_BASE_R, GOAL_HEIGHT, CAGE_HEIGHT, WALL_THICKNESS } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 
 // ==================== PROCEDURAL TEXTURES ====================
@@ -184,7 +184,7 @@ export function buildStadium() {
 
   const wallMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
   const wallH = 1.6;
-  const wallT = 0.8;
+  const wallT = WALL_THICKNESS;
 
   function addWall(x, z, w, depth, stripColor) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, depth), wallMat);
@@ -207,6 +207,32 @@ export function buildStadium() {
   addWall(-state.HALF_W - wallT / 2, +(state.GOAL_HALF_H + sideLen / 2), wallT, sideLen, 0x38bdf8);
   addWall(state.HALF_W + wallT / 2, -(state.GOAL_HALF_H + sideLen / 2), wallT, sideLen, 0xf43f5e);
   addWall(state.HALF_W + wallT / 2, +(state.GOAL_HALF_H + sideLen / 2), wallT, sideLen, 0xf43f5e);
+
+  // 笼式围网（真实物理边界：从墙顶 wallH 一直到 CAGE_HEIGHT，与 physics.js 的碰撞盒一一对应）
+  const fenceMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1, wireframe: true, transparent: true, opacity: 0.28 });
+  const fenceTopMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1, wireframe: true, transparent: true, opacity: 0.10 });
+  const FENCE_LOWER_TOP = 5.0; // 下段密网（1.6 → 5.0），上段继续延伸到 CAGE_HEIGHT 的高网（更淡）
+  function addFencePanel(x, z, w, d, h, y, mat) {
+    const f = new THREE.Mesh(new THREE.BoxGeometry(w, h, d, Math.max(1, Math.round(w / 1.6)), 2, Math.max(1, Math.round(d / 1.6))), mat);
+    f.position.set(x, y, z);
+    stadiumGroup.add(f);
+  }
+  [-1, 1].forEach(sz => {
+    const z = sz * (state.HALF_H + wallT / 2);
+    addFencePanel(0, z, state.FIELD_W + wallT * 2, wallT, FENCE_LOWER_TOP - wallH, (FENCE_LOWER_TOP + wallH) / 2, fenceMat);
+    addFencePanel(0, z, state.FIELD_W + wallT * 2, wallT, CAGE_HEIGHT - FENCE_LOWER_TOP, (CAGE_HEIGHT + FENCE_LOWER_TOP) / 2, fenceTopMat);
+  });
+  [-1, 1].forEach(sx => {
+    const fx = sx * (state.HALF_W + wallT / 2);
+    const sideCz = state.GOAL_HALF_H + sideLen / 2;
+    [-1, 1].forEach(sz => {
+      const z = sz * sideCz;
+      addFencePanel(fx, z, wallT, sideLen, FENCE_LOWER_TOP - wallH, (FENCE_LOWER_TOP + wallH) / 2, fenceMat);
+      addFencePanel(fx, z, wallT, sideLen, CAGE_HEIGHT - FENCE_LOWER_TOP, (CAGE_HEIGHT + FENCE_LOWER_TOP) / 2, fenceTopMat);
+    });
+    // 球门横梁上方的围网面板（横梁高度 → 围网顶）
+    addFencePanel(fx, 0, wallT, state.GOAL_HALF_H * 2, CAGE_HEIGHT - GOAL_HEIGHT, (CAGE_HEIGHT + GOAL_HEIGHT) / 2, fenceMat);
+  });
 
   function addGoal(side) {
     const sign = side === 'blue' ? -1 : 1;

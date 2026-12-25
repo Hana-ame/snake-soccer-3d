@@ -2,7 +2,9 @@
 import {
   DIRS, SNAKE_BASE_SPEED, SNAKE_BOOST_SPEED, SNAKE_HEAD_R, SNAKE_BODY_R, SNAKE_HEAD_CENTER_Y,
   RADIAL_SEGS, START_BODY_LEN, MIN_BOOST_LEN, MAX_BODY_LEN,
-  BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES
+  BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES,
+  DIR_COUNT, DIR_STEP, TURN_RADIUS, TURN_MAX_ANGLE, FINE_DIRS,
+  fineIndexFromCardinal, cardinalFromFine, fineAngleDiff
 } from './config.js';
 import { state, aiConfig, net, inputState, touchJoy, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -289,9 +291,12 @@ export class Snake {
     this.boosting = false;
     this.buffs = { power: 0, shield: 0, magnet: 0 };
 
-    this.dir = this.spawnDir;
-    this.visualAngle = DIRS[this.dir].angle;
-    this.turnQueue = [];
+    this.dir = this.spawnDir;                                        // 逻辑四向（AI / 自定义脚本 / 联机协议）
+    this.headingIdx = fineIndexFromCardinal(this.spawnDir);         // 细方向网格航向（每格 3°）
+    this.headingAngle = FINE_DIRS[this.headingIdx].angle;           // 连续航向角（转向积累用）
+    this.steerTarget = this.headingIdx;                             // 当前操舵目标（细网格索引）
+    this.lastPathHeading = this.headingIdx;                         // 最近一次写入蛇身折线的航向
+    this.visualAngle = this.headingAngle;
     this.turnDistAccum = 1.0;
     this.aiTurnCooldown = 0;
     this.aiThinkTimer = Math.random() * 0.08;
@@ -318,8 +323,11 @@ export class Snake {
     this.buffs = { power: 0, shield: 0, magnet: 0 };
     this.bodyLength = preservedLen;
     this.dir = this.spawnDir;
-    this.visualAngle = DIRS[this.dir].angle;
-    this.turnQueue = [];
+    this.headingIdx = fineIndexFromCardinal(this.spawnDir);
+    this.headingAngle = FINE_DIRS[this.headingIdx].angle;
+    this.steerTarget = this.headingIdx;
+    this.lastPathHeading = this.headingIdx;
+    this.visualAngle = this.headingAngle;
     this.turnDistAccum = 1.0;
     this.x = this.spawnPos.x;
     this.z = this.spawnPos.z;
@@ -351,31 +359,18 @@ export class Snake {
     this.group.visible = true;
   }
 
-  commitTurnNow(newDir) {
-    this.dir = newDir;
-    this.visualAngle = DIRS[newDir].angle;
-    this.points.unshift({ x: this.x, z: this.z });
-    this.turnDistAccum = 0;
-    this.headGroup.rotation.y = -this.visualAngle;
-  }
-
+  // 转向意图（四向按键 / AI 选向）：映射到细方向网格上的目标航向
   requestTurn(newDir, immediate = false) {
     if (newDir === null || newDir === undefined) return;
-    // Execute immediately on button-down if no pending turn and not a zero-distance duplicate
-    if (immediate && this.turnQueue.length === 0 && this.turnDistAccum >= 0.01) {
-      if (newDir !== this.dir && newDir !== (this.dir + 2) % 4) {
-        this.commitTurnNow(newDir);
-        return;
-      }
-    }
-    const lastPlanned = this.turnQueue.length > 0 ? this.turnQueue[this.turnQueue.length - 1] : this.dir;
-    // Only 4 cardinal directions, disallow 180-degree reversal relative to last planned direction
-    if (newDir === lastPlanned || newDir === (lastPlanned + 2) % 4) return;
-    if (this.turnQueue.length < 2) {
-      this.turnQueue.push(newDir);
-    } else {
-      this.turnQueue[1] = newDir;
-    }
+    this.requestSteer(fineIndexFromCardinal(newDir));
+  }
+
+  // 真实操舵：目标航向必须在当前航向 ±TURN_MAX_ANGLE 以内（掉头必须绕真实圆弧，不能原地甩头）
+  requestSteer(fineIdx) {
+    if (typeof fineIdx !== 'number' || !Number.isFinite(fineIdx)) return;
+    const target = ((Math.round(fineIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
+    if (Math.abs(fineAngleDiff(this.headingIdx, target)) > TURN_MAX_ANGLE + 1e-9) return;
+    this.steerTarget = target;
   }
 
   trimPolylineToLength() {
@@ -408,67 +403,36 @@ export class Snake {
 
   // Build a smooth, seamless continuous 3D tube mesh along the 4-direction polyline
   rebuildContinuousBody() {
-    // 1. Sample polyline with gentle corner rounding so 90° turns form a clean bent tube
+    // 1. 蛇身折线就是真实航向逐帧落点的轨迹（细网格圆弧），按弧长等距重采样成管状脊柱（完整落在 MAX_TUBE_RINGS 预算内）
     const raw = this.points;
+    let totalLen = 0;
+    for (let i = 1; i < raw.length; i++) totalLen += Math.hypot(raw[i].x - raw[i - 1].x, raw[i].z - raw[i - 1].z);
+    const ringStep = Math.max(0.28, totalLen / (MAX_TUBE_RINGS - 1));
     const spine = [];
-    const cornerRadius = 0.55;
-
-    if (raw.length === 2) {
-      const a = raw[0], b = raw[1];
-      const len = Math.hypot(b.x - a.x, b.z - a.z);
-      const steps = Math.max(2, Math.ceil(len / 0.95));
-      for (let s = 0; s <= steps; s++) {
-        const t = s / steps;
-        spine.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
-      }
-    } else {
+    if (raw.length >= 2 && totalLen > 1e-4) {
       spine.push({ x: raw[0].x, z: raw[0].z });
-      for (let i = 1; i < raw.length - 1; i++) {
-        const prev = raw[i - 1];
-        const curr = raw[i];
-        const next = raw[i + 1];
-        const d1 = Math.hypot(curr.x - prev.x, curr.z - prev.z);
-        const d2 = Math.hypot(next.x - curr.x, next.z - curr.z);
-        const r = Math.min(cornerRadius, d1 * 0.45, d2 * 0.45);
-
-        if (r > 0.05) {
-          const pIn = {
-            x: curr.x - ((curr.x - prev.x) / d1) * r,
-            z: curr.z - ((curr.z - prev.z) / d1) * r
-          };
-          const pOut = {
-            x: curr.x + ((next.x - curr.x) / d2) * r,
-            z: curr.z + ((next.z - curr.z) / d2) * r
-          };
-          // Subdivide straight section into pIn
-          const last = spine[spine.length - 1];
-          const segD = Math.hypot(pIn.x - last.x, pIn.z - last.z);
-          const sub = Math.max(1, Math.ceil(segD / 0.95));
-          for (let s = 1; s <= sub; s++) {
-            const t = s / sub;
-            spine.push({ x: last.x + (pIn.x - last.x) * t, z: last.z + (pIn.z - last.z) * t });
-          }
-          // Quadratic Bezier round corner (3 steps)
-          for (let s = 1; s <= 3; s++) {
-            const t = s / 3;
-            const omt = 1 - t;
-            spine.push({
-              x: omt * omt * pIn.x + 2 * omt * t * curr.x + t * t * pOut.x,
-              z: omt * omt * pIn.z + 2 * omt * t * curr.z + t * t * pOut.z
-            });
-          }
-        } else {
-          spine.push({ x: curr.x, z: curr.z });
+      let nextDist = ringStep;
+      let walked = 0;
+      for (let i = 1; i < raw.length && spine.length < MAX_TUBE_RINGS; i++) {
+        const a = raw[i - 1], b = raw[i];
+        const seg = Math.hypot(b.x - a.x, b.z - a.z);
+        if (seg < 1e-6) continue;
+        while (nextDist <= walked + seg + 1e-9 && spine.length < MAX_TUBE_RINGS) {
+          const t = (nextDist - walked) / seg;
+          spine.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+          nextDist += ringStep;
         }
+        walked += seg;
       }
-      const lastRaw = raw[raw.length - 1];
-      const lastSpine = spine[spine.length - 1];
-      const tailD = Math.hypot(lastRaw.x - lastSpine.x, lastRaw.z - lastSpine.z);
-      const tailSub = Math.max(1, Math.ceil(tailD / 0.95));
-      for (let s = 1; s <= tailSub; s++) {
-        const t = s / tailSub;
-        spine.push({ x: lastSpine.x + (lastRaw.x - lastSpine.x) * t, z: lastSpine.z + (lastRaw.z - lastSpine.z) * t });
+      const tailP = raw[raw.length - 1];
+      const lastP = spine[spine.length - 1];
+      if (spine.length < MAX_TUBE_RINGS && Math.hypot(tailP.x - lastP.x, tailP.z - lastP.z) > 1e-4) {
+        spine.push({ x: tailP.x, z: tailP.z });
       }
+      if (spine.length < 2) spine.push({ x: tailP.x, z: tailP.z });
+    } else {
+      const fd0 = FINE_DIRS[this.headingIdx];
+      spine.push({ x: this.x, z: this.z }, { x: this.x - fd0.x * 0.4, z: this.z - fd0.z * 0.4 });
     }
 
     // Compute cumulative arc length along spine
@@ -693,9 +657,8 @@ export class Snake {
     let wantsBoost = false;
     if (this.controller === 'p1' || this.controller === 'host') {
       wantsBoost = inputState.p1Boost;
-      if (touchJoy.active && touchJoy.dir !== null) {
-        this.turnQueue.length = 0;
-        this.requestTurn(touchJoy.dir, true);
+      if (touchJoy.active && touchJoy.dirIdx !== null && touchJoy.dirIdx !== undefined) {
+        this.requestSteer(touchJoy.dirIdx);
       }
     } else if (this.controller === 'p2') {
       wantsBoost = inputState.p2Boost;
@@ -709,22 +672,12 @@ export class Snake {
         const cfg = aiConfig[this.team];
         const baseCd = cfg.iq === 1 ? 0.28 : cfg.iq === 2 ? 0.16 : cfg.iq === 3 ? 0.09 : 0.045;
         if (ai.dir !== null && (ai.urgent || this.aiTurnCooldown <= 0)) {
-          this.turnQueue.length = 0;
           this.requestTurn(ai.dir);
           if (ai.dir !== this.dir) this.aiTurnCooldown = ai.urgent ? Math.min(0.045, baseCd) : baseCd;
         }
         this.cachedAiBoost = !!ai.boost;
       }
       wantsBoost = this.cachedAiBoost;
-    }
-
-    // Commit queued 90° turn immediately (0.04u guard only prevents zero-length degenerate corners on rapid double-taps)
-    const minTurnDist = this.controller === 'ai' ? 0.25 : 0.01;
-    if (this.turnQueue.length > 0 && this.turnDistAccum >= minTurnDist) {
-      const nextDir = this.turnQueue.shift();
-      if (nextDir !== this.dir && nextDir !== (this.dir + 2) % 4) {
-        this.commitTurnNow(nextDir);
-      }
     }
 
     // Short snakes CANNOT boost; boosting continuously consumes bodyLength + drops poop
@@ -750,7 +703,7 @@ export class Snake {
       this.boostPoopTimer = Math.max(0, this.boostPoopTimer - dt * 0.5);
     }
 
-    // Move strictly along current cardinal direction — balanced diminishing-returns length speed bonus
+    // Move along the real heading — balanced diminishing-returns length speed bonus
     const frozen = state.freezeTeamTimer[this.team] > 0;
     const lengthSpeedBonus = Math.min(5.2, Math.sqrt(Math.max(0, this.bodyLength - START_BODY_LEN)) * 1.15);
     let speed = (this.boosting ? SNAKE_BOOST_SPEED : SNAKE_BASE_SPEED) + lengthSpeedBonus;
@@ -758,7 +711,19 @@ export class Snake {
     if (frozen) speed *= 0.62;
     this.currentSpeed = speed;
 
-    const d = DIRS[this.dir];
+    // ===== 真实转向：按固定转弯半径 R 逐帧打方向（ω = v / R 走真实圆弧），航向量化到 DIR_COUNT 格细网格 =====
+    const targetAngle = FINE_DIRS[this.steerTarget].angle;
+    let dAng = targetAngle - this.headingAngle;
+    dAng = ((dAng + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    if (Math.abs(dAng) > 1e-7) {
+      const maxStep = (speed / TURN_RADIUS) * dt;
+      this.headingAngle += Math.max(-maxStep, Math.min(maxStep, dAng));
+      this.headingAngle = ((this.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    }
+    this.headingIdx = Math.round(this.headingAngle / DIR_STEP) % DIR_COUNT;
+    this.dir = cardinalFromFine(this.headingIdx);
+    this.visualAngle = FINE_DIRS[this.headingIdx].angle;
+    const d = FINE_DIRS[this.headingIdx];
     const pad = SNAKE_HEAD_R + 0.15;
     const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
     const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
@@ -776,6 +741,7 @@ export class Snake {
       }
     }
 
+    const prevX = this.x, prevZ = this.z;
     const moved = Math.hypot(nextX - this.x, nextZ - this.z);
     this.vx = dt > 1e-5 ? (nextX - this.x) / dt : 0;
     this.vz = dt > 1e-5 ? (nextZ - this.z) / dt : 0;
@@ -785,12 +751,15 @@ export class Snake {
     if (moved > 1e-5) {
       this.turnDistAccum += moved;
       this.points[0] = { x: this.x, z: this.z };
+      // 细网格航向每变一格，就把上一帧的真实位置作为转折点写入蛇身折线：有宽度的蛇身沿真实转弯圆弧对齐
+      if (this.headingIdx !== this.lastPathHeading) {
+        this.points.splice(1, 0, { x: prevX, z: prevZ });
+        this.lastPathHeading = this.headingIdx;
+      }
     } else {
-      // Blocked by wall: allow instant perpendicular turn
       this.turnDistAccum = 1.0;
     }
 
-    this.visualAngle = DIRS[this.dir].angle;
     this.trimPolylineToLength();
   }
 

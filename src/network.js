@@ -1,7 +1,7 @@
 // ==================== PeerJS P2P 多人联机大厅与状态同步 ====================
 import {
   PEER_PREFIX, FIELD_PRESETS, FIELD_THEMES, AI_PRESETS, IQ_LABELS,
-  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, DIRS
+  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, FINE_DIRS, fineIndexFromCardinal
 } from './config.js';
 import { state, net, aiConfig, defaultNick, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -335,6 +335,9 @@ export function handleHostMessage(pid, msg) {
   } else if (msg.t === 'turn') {
     const s = state.snakes.find(x => x.controller === pid);
     if (s && s.alive) s.requestTurn(msg.dir, true);
+  } else if (msg.t === 'steer') {
+    const s = state.snakes.find(x => x.controller === pid);
+    if (s && s.alive) s.requestSteer(msg.fi);
   } else if (msg.t === 'sever') {
     const s = state.snakes.find(x => x.controller === pid);
     if (s && s.alive) s.severTail();
@@ -372,6 +375,7 @@ export function broadcastStateToGuest() {
       x: Math.round(s.x * 100) / 100,
       z: Math.round(s.z * 100) / 100,
       d: s.dir,
+      hd: s.headingIdx,
       b: s.boosting ? 1 : 0,
       l: Math.round(s.bodyLength * 10) / 10,
       sp: Math.round((s.currentSpeed || SNAKE_BASE_SPEED) * 10) / 10,
@@ -492,7 +496,11 @@ export function applyGuestSnapshot(st) {
     s.alive = !!sn.a;
     s.x = sn.x; s.z = sn.z;
     s.dir = sn.d;
-    s.visualAngle = DIRS[sn.d].angle;
+    s.headingIdx = (typeof sn.hd === 'number') ? sn.hd : fineIndexFromCardinal(sn.d);
+    s.headingAngle = FINE_DIRS[s.headingIdx].angle;
+    s.steerTarget = s.headingIdx;
+    s.lastPathHeading = s.headingIdx;
+    s.visualAngle = s.headingAngle;
     s.boosting = !!sn.b;
     s.bodyLength = sn.l;
     s.currentSpeed = sn.sp;

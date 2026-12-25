@@ -18,13 +18,34 @@ export const EMOTE_LIST = ['🔥', '💩', '😱', '😂'];
 export const GOAL_DEPTH = 4.2;
 export const POST_R = 0.30;
 
-// 严格四方向: 0=右(+x), 1=下(+z), 2=左(-x), 3=上(-z)
+// 逻辑四方向（按键/AI 意图）: 0=右(+x), 1=下(+z), 2=左(-x), 3=上(-z)
 export const DIRS = [
   { x: 1,  z: 0,  angle: 0 },
   { x: 0,  z: 1,  angle: Math.PI / 2 },
   { x: -1, z: 0,  angle: Math.PI },
   { x: 0,  z: -1, angle: -Math.PI / 2 }
 ];
+
+// ==================== 真实转向：细方向网格 ====================
+// 蛇头航向不再瞬间 90° 甩头：实际航向量化在 DIR_COUNT 格细方向圆环上（每格 3°），
+// 收到转向意图后按固定转弯半径 TURN_RADIUS 逐帧打方向（ω = v / R），走真实圆弧，
+// 撞击足球时速度方向/碰撞法线随航向连续微妙变化。蛇身折线跟随真实圆弧逐点对齐，有宽度的蛇身不会切角穿帮。
+export const DIR_COUNT = 120;
+export const DIR_STEP = (Math.PI * 2) / DIR_COUNT;
+export const TURN_RADIUS = 1.5;
+export const TURN_MAX_ANGLE = Math.PI * (100 / 180); // 转向意图相对当前航向的最大夹角（不能原地掉头）
+export const CARDINAL_STEP = DIR_COUNT / 4;
+export const FINE_DIRS = Array.from({ length: DIR_COUNT }, (_, i) => {
+  const angle = i * DIR_STEP;
+  return { x: Math.cos(angle), z: Math.sin(angle), angle };
+});
+export function fineIndexFromCardinal(k) { return (((k % 4) + 4) % 4) * CARDINAL_STEP; }
+export function cardinalFromFine(i) { return Math.round((((i % DIR_COUNT) + DIR_COUNT) % DIR_COUNT) / CARDINAL_STEP) % 4; }
+export function fineAngleDiff(fromIdx, toIdx) {
+  let d = (((toIdx - fromIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
+  if (d > DIR_COUNT / 2) d -= DIR_COUNT;
+  return d * DIR_STEP;
+}
 
 // 蛇移动与成长参数
 export const SNAKE_BASE_SPEED = 12.6;
@@ -47,16 +68,21 @@ export const BALL_MAX_SPEED = 36.0;
 export const WALL_RESTITUTION = 0.86;
 export const NET_RESTITUTION = 0.30;
 
-// 真 3D 足球：垂直方向物理（受击上抛 → 抛物线飞行 → 落地弹跳）
+// 真 3D 足球：垂直方向物理（重力、落地弹跳、空气阻力），全部由碰撞几何 + 冲量决定，无任何上抛"魔法"参数
 export const BALL_GRAVITY = 26.0;             // 重力加速度（世界单位/s²）
-export const BALL_AIR_DRAG = 0.12;            // 空中水平空气阻力（远小于地面滚动阻力）
-export const BALL_GROUND_RESTITUTION = 0.58;  // 落地反弹系数
-export const BALL_BOUNCE_MIN_VY = 1.8;        // 落地竖直速度低于该值就不再弹起
-export const BALL_LOFT_FACTOR = 0.36;         // 受击上抛初速 = 击后水平速度 × 该系数
-export const BALL_LOFT_MIN = 3.6;             // 轻碰也有小幅弹起
-export const BALL_LOFT_MAX = 12.5;            // 普通射门最高上抛初速（球心最高 ≈ 4.3，可越过横梁）
-export const BALL_LOFT_POWER_BONUS = 2.2;     // 火焰爆射额外上抛
+export const BALL_AIR_DRAG = 0.12;            // 空中空气阻力（远小于地面滚动阻力）
+export const BALL_GROUND_RESTITUTION = 0.58;  // 球-草地恢复系数（落地反弹系数）
+export const BALL_BOUNCE_MIN_VY = 1.8;        // 落地法向速度低于该值不再弹起（能量被草地吸收）
+export const BALL_SNAKE_FRICTION = 0.45;      // 蛇头-球接触面的滑动摩擦系数（切削：切向摩擦冲量让球侧切减速并自转）
+export const BALL_BALL_FRICTION = 0.25;       // 球-球接触面摩擦系数
+export const MAGNUS_COEFF = 0.085;            // 马格努斯效应：a = k·(ω × v)，三维自转 → 三维弧线
+export const BALL_SPIN_DECAY = 1.05;          // 自转空气衰减（1/s）
+export const BALL_SPIN_MAX = 30.0;            // 自转角速度上限（数值稳定）
 export const GOAL_HEIGHT = 4.0;               // 球门横梁高度（与 scene.js 球门几何一致）
+export const CAGE_HEIGHT = 12.0;              // 笼式围网高度（真实几何高度：巨人球全力上踢球心最高约 7.3，笼顶 12 保证球永远在真实围网内）
+export const WALL_THICKNESS = 0.8;            // 围墙厚度（与 scene.js wallT 一致）
+export const NET_THICKNESS = 0.12;            // 球网厚度（后网/侧网/顶网）
+export const BUMPER_HEIGHT = 2.2;             // 弹珠台弹柱高度（与 scene.js 圆柱一致）
 
 export const MATCH_DURATION = 120;
 

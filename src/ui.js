@@ -1,7 +1,8 @@
 // ==================== HUD、菜单交互、AI 编辑器与键鼠/触屏输入 ====================
 import {
   DIRS, SNAKE_BASE_SPEED, MIN_BOOST_LEN, AI_PRESETS, IQ_LABELS,
-  DEFAULT_CUSTOM_AI_CODE, EMOTE_LIST
+  DEFAULT_CUSTOM_AI_CODE, EMOTE_LIST,
+  DIR_COUNT, fineIndexFromCardinal
 } from './config.js';
 import { state, aiConfig, net, defaultNick, keys, inputState, touchJoy, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -509,19 +510,22 @@ function updateBoostKeys() {
 
 function triggerLocalTurn(nd) {
   if (nd === null || nd === undefined || state.gameState !== 'playing') return;
+  triggerLocalSteer(fineIndexFromCardinal(nd));
+}
+
+// 细方向真实操舵（触屏摇杆 / 联机同步）：目标为 DIR_COUNT 格细网格索引
+function triggerLocalSteer(fi) {
+  if (fi === null || fi === undefined || state.gameState !== 'playing') return;
+  const target = ((Math.round(fi) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
   if (state.controlMode === 'online' && net.role === 'guest') {
-    sendToHost({ t: 'turn', dir: nd });
+    sendToHost({ t: 'steer', fi: target });
     const me = state.snakes.find(s => s.controller === net.myId);
-    if (me && me.alive && nd !== me.dir && nd !== (me.dir + 2) % 4) {
-      me.dir = nd;
-      me.visualAngle = DIRS[nd].angle;
-      me.headGroup.rotation.y = -me.visualAngle;
-    }
+    if (me && me.alive) me.requestSteer(target);
     return;
   }
   const myCtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
   const p1 = state.snakes.find(s => s.controller === myCtrlId);
-  if (p1 && p1.alive) p1.requestTurn(nd, true);
+  if (p1 && p1.alive) p1.requestSteer(target);
 }
 
 function triggerLocalSever() {
@@ -562,7 +566,7 @@ if (btnTouchToggle) {
   });
 }
 
-// 4-way snapped Touch Joystick (instant turn on direction change, low 18% deadzone)
+// 连续角度 Touch Joystick：按摇杆真实朝向映射到 DIR_COUNT 格细方向网格（18% 小死区）
 const joyZone = document.getElementById('joystick-zone');
 const joyKnob = document.getElementById('joystick-knob');
 let joyTouchId = null;
@@ -582,13 +586,15 @@ function handleJoyMove(clientX, clientY) {
   joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dz}px))`;
 
   if (d > maxR * 0.18) {
-    const nd = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 2) : (dz > 0 ? 1 : 3);
-    if (nd !== touchJoy.dir) {
-      touchJoy.dir = nd;
-      triggerLocalTurn(nd);
+    const fi = ((Math.round(Math.atan2(dz, dx) / (Math.PI * 2) * DIR_COUNT) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
+    if (fi !== touchJoy.dirIdx) {
+      touchJoy.dirIdx = fi;
+      touchJoy.dir = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 2) : (dz > 0 ? 1 : 3);
+      triggerLocalSteer(fi);
     }
   } else {
     touchJoy.dir = null;
+    touchJoy.dirIdx = null;
   }
 }
 
@@ -614,6 +620,7 @@ const endJoy = e => {
       joyTouchId = null;
       touchJoy.active = false;
       touchJoy.dir = null;
+      touchJoy.dirIdx = null;
       joyKnob.style.transform = 'translate(-50%, -50%)';
     }
   }

@@ -1,6 +1,6 @@
 // ==================== 主入口：比赛流程与 60Hz 固定步长模拟/渲染循环 ====================
 import {
-  FIELD_PRESETS, DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT, SNAKE_HEAD_CENTER_Y
+  FIELD_PRESETS, FINE_DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT, SNAKE_HEAD_CENTER_Y
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -287,7 +287,7 @@ export function animate(now) {
     ballRing.material.opacity = bSpd > 2.2 ? Math.min(0.85, (bSpd - 2.2) / 14) : 0;
     for (const s of state.snakes) {
       if (!s.alive) continue;
-      const dVec = DIRS[s.dir] || DIRS[0];
+      const dVec = FINE_DIRS[s.headingIdx] || FINE_DIRS[0];
       const spd = s.currentSpeed || SNAKE_BASE_SPEED;
       s.x += dVec.x * spd * dt;
       s.z += dVec.z * spd * dt;
