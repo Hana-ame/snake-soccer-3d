@@ -320,7 +320,8 @@ export class Snake {
     const preservedLen = (keepLength && this.alive) ? Math.max(START_BODY_LEN, this.bodyLength) : START_BODY_LEN;
     this.alive = true;
     this.respawnTimer = 0;
-    this.invulnTimer = 1.6;
+    // 开局/复位无敌时间由 1.6s 减半为 0.8s
+    this.invulnTimer = 0.8;
     this.kickImmunity = 0;
     this.boosting = false;
     this.boostPoopTimer = 0;
@@ -618,7 +619,7 @@ export class Snake {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         scene.add(mesh);
-        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, ry, mesh, age: 0, maxAge: Infinity, ownerId: this.id, safeTimer: 0.65 });
+        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, ry, mesh, age: 0, maxAge: Infinity, ownerId: this.id, safeTimer: 0.65 }); // 不随时间消失；球撞击可击碎
         nextDrop += 1.25;
       }
       acc += segLen;

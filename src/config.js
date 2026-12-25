@@ -87,7 +87,7 @@ export const WALL_THICKNESS = 0.8;            // 围墙厚度（与 scene.js wal
 export const NET_THICKNESS = 0.12;            // 球网厚度（后网/侧网/顶网）
 export const BUMPER_HEIGHT = 2.2;             // 弹珠台弹柱高度（与 scene.js 圆柱一致）
 export const BUMPER_RESTITUTION = 1.32;       // 弹柱主动蓄能材料恢复系数（>1，沿三维接触法线反射，无额外加速度项）
-export const BLOCK_RESTITUTION = 0.55;        // 断尾路障被球撞击瞬间的接触恢复系数（路障永久保留，不被击碎）
+export const BLOCK_RESTITUTION = 0.55;        // 断尾路障被球撞击击碎瞬间的接触恢复系数（沿真实接触法线反弹）
 export const LASER_RESTITUTION = 0.90;        // 缩圈激光护栏的恢复系数
 
 export const MATCH_DURATION = 120;

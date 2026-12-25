@@ -178,7 +178,7 @@ export function stepSimulation(fixedDt) {
       }
     }
     for (const blk of state.severedBlocks) {
-      // 断尾身体块永久保留在场上（不按 14s 过期消失，也不会被球撞碎消失）；仅作为真实障碍物存在
+      // 断尾身体块不随时间过期消失（只会在被球撞击时击碎移除，或新开比赛清空）
       blk.age += fixedDt;
       if (blk.safeTimer > 0) blk.safeTimer -= fixedDt;
     }
