@@ -616,7 +616,7 @@ export class Snake {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         scene.add(mesh);
-        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, ry, mesh, age: 0, maxAge: 14, ownerId: this.id, safeTimer: 0.65 });
+        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, ry, mesh, age: 0, maxAge: Infinity, ownerId: this.id, safeTimer: 0.65 });
         nextDrop += 1.25;
       }
       acc += segLen;

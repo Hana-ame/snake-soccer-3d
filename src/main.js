@@ -177,14 +177,10 @@ export function stepSimulation(fixedDt) {
         addFeed('🥅 球门恢复正常大小');
       }
     }
-    for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
-      const blk = state.severedBlocks[i];
+    for (const blk of state.severedBlocks) {
+      // 断尾身体块永久保留在场上（不按 14s 过期消失，也不会被球撞碎消失）；仅作为真实障碍物存在
       blk.age += fixedDt;
       if (blk.safeTimer > 0) blk.safeTimer -= fixedDt;
-      if (blk.age > blk.maxAge) {
-        scene.remove(blk.mesh);
-        state.severedBlocks.splice(i, 1);
-      }
     }
     if (state.freezeTeamTimer.blue > 0) state.freezeTeamTimer.blue = Math.max(0, state.freezeTeamTimer.blue - fixedDt);
     if (state.freezeTeamTimer.red > 0) state.freezeTeamTimer.red = Math.max(0, state.freezeTeamTimer.red - fixedDt);

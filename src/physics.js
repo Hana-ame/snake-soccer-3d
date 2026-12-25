@@ -416,10 +416,10 @@ export function stepBallPhysics(dt, checkGoal) {
 export function resolveCollisions(dt) {
   const activeBalls = extraBall.active ? [ball, extraBall] : [ball];
 
-  // Balls crush severed-tail obstacles on contact!（球 vs 带绕 Y 旋转的 3D 盒子：球心到盒子最近点解算三维法线，
-  // 接触瞬间按 BLOCK_RESTITUTION 做真实法向反弹（不再用速度门槛或乘 0.94 的假衰减），盒子被击碎移除）
+  // 球 vs 断尾身体块：带绕 Y 旋转的 3D OBB 最近点解算三维法线，接触瞬间按 BLOCK_RESTITUTION 做真实法向反弹。
+  // 断尾身体永久保留在场上（不因撞击/时间消失），只作为真实障碍物存在。
   for (const b of activeBalls) {
-    for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
+    for (let i = 0; i < state.severedBlocks.length; i++) {
       const blk = state.severedBlocks[i];
       const ry = (typeof blk.ry === 'number') ? blk.ry : (blk.mesh ? blk.mesh.rotation.y : 0);
       const c = Math.cos(ry), s = Math.sin(ry);
@@ -453,8 +453,6 @@ export function resolveCollisions(dt) {
         _hit.nz = -s * lnx + c * lnz;
         _hit.pen = pen;
         applyHitResponse(b, BLOCK_RESTITUTION);
-        if (blk.mesh) scene.remove(blk.mesh);
-        state.severedBlocks.splice(i, 1);
         sfx.play('bounce');
         spawnParticles(blk.x, 0.6, blk.z, 0xfacc15, 7, 7);
       }

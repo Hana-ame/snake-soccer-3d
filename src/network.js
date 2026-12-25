@@ -660,7 +660,7 @@ export function applyGuestSnapshot(st) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       scene.add(mesh);
-      state.severedBlocks[i] = { x: bx, z: bz, r: 0.72, ry: bry || 0, mesh, age: 0, maxAge: 99, ownerId: '', safeTimer: 0 };
+      state.severedBlocks[i] = { x: bx, z: bz, r: 0.72, ry: bry || 0, mesh, age: 0, maxAge: Infinity, ownerId: '', safeTimer: 0 };
     }
     const blk = state.severedBlocks[i];
     blk.x = bx; blk.z = bz; blk.ry = bry || 0;
