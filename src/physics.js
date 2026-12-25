@@ -97,6 +97,37 @@ function collideBallCapsule(b, ax, ay, az, bx, by, bz, radius, restitution) {
   return applyHitResponse(b, restitution);
 }
 
+// 出界判定：球逃出笼式球场/球门网外，或缩圈加时中落在激光护栏之外（球门口通道内飞向球门不算出界）
+function isBallOutOfBounds(b) {
+  if (!Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.z)) return true;
+  if (b.y < -0.5 || b.y > CAGE_HEIGHT + 1.0) return true;
+  const HW = state.HALF_W, NH = state.HALF_H, GH = state.GOAL_HALF_H;
+  if (Math.abs(b.x) > HW + GOAL_DEPTH + NET_THICKNESS + 0.5) return true;
+  if (Math.abs(b.z) > NH + WALL_THICKNESS + 0.5) return true;
+  if (state.suddenDeath && state.shrinkInset > 0.05) {
+    const aw = Math.max(12, HW - state.shrinkInset);
+    const ah = Math.max(8, NH - state.shrinkInset * 0.72);
+    const LT = 0.35;
+    const inGoalCorridor = Math.abs(b.z) <= GH && Math.abs(b.x) <= HW + GOAL_DEPTH + NET_THICKNESS + 0.5;
+    if (!inGoalCorridor && (Math.abs(b.x) > aw + LT || Math.abs(b.z) > ah + LT)) return true;
+  }
+  return false;
+}
+
+// 出界球立即回中圈重新发球（清空线速度/角速度/高度，金球与主球同在中心附近时错开）
+function resetOutOfBoundsBall(b) {
+  b.x = 0;
+  b.z = (b === extraBall && Math.hypot(ball.x, ball.z) < 3.0) ? (Math.random() < 0.5 ? -3.2 : 3.2) : 0;
+  b.y = b.r; b.vy = 0; b.vx = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0; b.idleTimer = 0;
+  b.mesh.visible = true;
+  b.meshGroup.position.set(b.x, b.y, b.z);
+  if (b.shadow) { b.shadow.position.y = 0.03 - b.y; b.shadow.scale.setScalar(BALL_BASE_R * 1.12); }
+  if (b.ring) b.ring.position.y = 0.08 - b.y;
+  spawnParticles(b.x, 1.4, b.z, b === extraBall ? 0xfacc15 : 0x38bdf8, 8, 9);
+  sfx.play('powerup');
+  hooks.addFeed(b === extraBall ? '⚽ 金球出界，立即回中圈重新发球！' : '⚽ 足球出界，立即回中圈重新发球！');
+}
+
 export function stepSingleBall(b, dt, checkGoal) {
   const themeSpec = FIELD_THEMES[state.fieldTheme] || FIELD_THEMES.classic;
   const targetR = (b === ball && state.giantBallTimer > 0) ? BALL_BASE_R * 1.72 : BALL_BASE_R;
@@ -162,7 +193,7 @@ export function stepSingleBall(b, dt, checkGoal) {
     const LT = 0.35, LH = 1.4;
     if (collideBallBox(b, -aw - LT, aw + LT, 0, LH, -ah - LT, -ah, LASER_RESTITUTION)) bounced = true;
     if (collideBallBox(b, -aw - LT, aw + LT, 0, LH, ah, ah + LT, LASER_RESTITUTION)) bounced = true;
-    if (ah > GH) {
+    if (ah > GH + 0.01) {
       for (const sx of [-1, 1]) {
         const xMin = sx > 0 ? aw : -aw - LT;
         const xMax = sx > 0 ? aw + LT : -aw;
@@ -274,6 +305,11 @@ export function stepSingleBall(b, dt, checkGoal) {
     }
   }
 
+  // 出界的球立即回到中心（不等待 6.5s 静止超时；先于进球判定，避免逃出球网外的球被误判进球）
+  if (checkGoal && state.gameState === 'playing' && isBallOutOfBounds(b)) {
+    resetOutOfBoundsBall(b);
+    return;
+  }
   // Goal detection: 球心越过门线、在门框宽度内且低于横梁
   if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H && b.y < GOAL_HEIGHT) {
     if (b.x < -state.HALF_W) {
@@ -534,7 +570,8 @@ export function resolveCollisions(dt) {
     if (s.invulnTimer <= 0) {
       let crushedBy = null;
       for (const cb of activeBalls) {
-        const cbSpeed = Math.hypot(cb.vx, cb.vz);
+        // 真 3D 速度阈值：球高速垂直砸落（vx/vz 很小但 vy 很大）同样会碾压蛇身
+        const cbSpeed = Math.hypot(cb.vx, cb.vy, cb.vz);
         if (cbSpeed <= 2.4) continue;
         const bodyHitR = cb.r + SNAKE_BODY_R * 0.80;
         const bodyDy = cb.y - SNAKE_HEAD_CENTER_Y;

@@ -5,7 +5,7 @@ import {
 } from './config.js';
 import { state, net, aiConfig, defaultNick, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
-import { scene, ballGroup, extraBallGroup, setFieldSize, setFieldTheme, updateShrinkVisuals, buildStadium } from './scene.js';
+import { scene, ballGroup, extraBallGroup, setFieldSize, setFieldTheme, updateShrinkVisuals, buildStadium, contactShadowGeo, contactShadowMat } from './scene.js';
 import { spawnFood, createPoopMesh } from './entities.js';
 
 export function getMyNickname() {
@@ -483,6 +483,7 @@ export function startGuestMatch() {
 }
 
 export function applyGuestSnapshot(st) {
+  const wasGoalPause = state.gameState === 'goal_pause';
   if (state.gameState === 'menu' && st.gs === 'playing') startGuestMatch();
   if (st.gs === 'playing' && state.gameState === 'goal_pause') {
     document.getElementById('center-banner').classList.add('hidden');
@@ -553,13 +554,17 @@ export function applyGuestSnapshot(st) {
     if (!s) continue;
     const mine = s.controller === net.myId;
     const mySteerTarget = s.steerTarget;
+    const prevAlive = s.alive;
     s.alive = !!sn.a;
     s.x = sn.x; s.z = sn.z;
     s.dir = sn.d;
     s.headingIdx = (typeof sn.hd === 'number') ? sn.hd : fineIndexFromCardinal(sn.d);
     s.headingAngle = FINE_DIRS[s.headingIdx].angle;
-    // 自己的蛇保留本地转向意图（不拿快照 headingIdx 覆盖 steerTarget），避免打断客户端转向预测
-    s.steerTarget = mine ? mySteerTarget : s.headingIdx;
+    // 自己的蛇保留本地转向意图（不拿快照 headingIdx 覆盖 steerTarget），避免打断客户端转向预测；
+    // 但复活（!prevAlive -> alive）或进球暂停结束复位瞬间必须把 steerTarget 复位为快照航向，
+    // 否则死亡/进球前按下的陈旧转向意图会在新出生点把本地预测立刻拐错方向。
+    const resetNow = (s.alive && !prevAlive) || (wasGoalPause && st.gs === 'playing');
+    s.steerTarget = mine ? (resetNow ? s.headingIdx : mySteerTarget) : s.headingIdx;
     s.lastPathHeading = s.headingIdx;
     s.visualAngle = s.headingAngle;
     s.boosting = !!sn.b;
@@ -582,8 +587,19 @@ export function applyGuestSnapshot(st) {
   while (state.foods.length > st.foods.length) { scene.remove(state.foods.pop().mesh); }
   for (let i = 0; i < st.foods.length; i++) {
     const [fx, fz, fv] = st.foods[i];
-    if (!state.foods[i]) spawnFood(fx, fz, fv === 2);
-    else { state.foods[i].x = fx; state.foods[i].z = fz; state.foods[i].value = fv; }
+    const f = state.foods[i];
+    if (!f) spawnFood(fx, fz, fv === 2);
+    else {
+      f.x = fx; f.z = fz;
+      if (f.value !== fv) {
+        // 同一槽位被绿豆/金豆复用（金豆前移）时同步材质颜色与自发光，和实时食物一致
+        f.value = fv;
+        const fc = fv === 2 ? 0xfacc15 : 0x4ade80;
+        f.mesh.material.color.setHex(fc);
+        f.mesh.material.emissive.setHex(fc);
+        f.mesh.material.emissiveIntensity = fv === 2 ? 0.55 : 0.35;
+      }
+    }
   }
 
   while (state.poops.length > st.poops.length) { scene.remove(state.poops.pop().mesh); }
@@ -616,10 +632,13 @@ export function applyGuestSnapshot(st) {
         new THREE.MeshBasicMaterial({ color: spec.color, transparent: true, opacity: 0.8 })
       );
       ring.rotation.x = Math.PI / 2;
-      g.add(core, ring);
+      const shadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+      shadow.scale.setScalar(1.05);
+      shadow.position.y = -1.07;
+      g.add(core, ring, shadow);
       g.position.set(px, 1.1, pz);
       scene.add(g);
-      state.powerups[i] = { x: px, z: pz, r: 1.15, spec, mesh: g, core, age: 0, maxAge: 99 };
+      state.powerups[i] = { x: px, z: pz, r: 1.15, spec, mesh: g, core, shadow, age: 0, maxAge: 99 };
     } else {
       state.powerups[i].x = px; state.powerups[i].z = pz;
       state.powerups[i].mesh.position.x = px;
@@ -638,6 +657,8 @@ export function applyGuestSnapshot(st) {
     if (!state.severedBlocks[i]) {
       const mat = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.25 });
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.92, 1.12), mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       scene.add(mesh);
       state.severedBlocks[i] = { x: bx, z: bz, r: 0.72, ry: bry || 0, mesh, age: 0, maxAge: 99, ownerId: '', safeTimer: 0 };
     }

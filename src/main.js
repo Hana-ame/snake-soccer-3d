@@ -1,13 +1,13 @@
 // ==================== 主入口：比赛流程与 60Hz 固定步长模拟/渲染循环 ====================
 import {
   FIELD_PRESETS, FINE_DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT, SNAKE_HEAD_CENTER_Y, SNAKE_HEAD_R,
-  TURN_RADIUS, DIR_STEP, DIR_COUNT, BALL_BASE_R, BALL_GRAVITY, BALL_BOUNCE_MIN_VY, BALL_GROUND_RESTITUTION
+  TURN_RADIUS, DIR_STEP, DIR_COUNT, cardinalFromFine, BALL_BASE_R, BALL_GRAVITY, BALL_BOUNCE_MIN_VY, BALL_GROUND_RESTITUTION
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
 import {
-  scene, camera, renderer, ballGroup, ballMesh, ballRing,
-  extraBallGroup, extraBallMesh, extraBallRing,
+  scene, camera, renderer, ballGroup, ballMesh,
+  extraBallGroup, extraBallMesh,
   buildStadium, updateShrinkVisuals, updateCamera
 } from './scene.js';
 import { clearEntities, spawnTeams, spawnFood, spawnPowerup, updateParticles } from './entities.js';
@@ -53,9 +53,19 @@ export function startMatch() {
   document.getElementById('score-red').textContent = '0';
   document.getElementById('mode-badge').textContent = `${state.teamSize}v${state.teamSize} · ${FIELD_PRESETS[state.fieldSizeKey].label} · ${state.controlMode === 'online' ? '🌐联机(房主)' : state.controlMode === '2p' ? '双人同屏' : '1P+AI'}`;
   document.getElementById('hint-p2').classList.toggle('hidden', state.controlMode !== '2p');
-  document.getElementById('hint-p1').innerHTML = state.controlMode === '2p'
-    ? '<strong class="text-sky-300">蓝1P:</strong> WASD 四方向 · <kbd class="px-1.5 py-0.5 bg-white/10 rounded text-white">Space</kbd> 加速拉屎(需长度≥4)'
-    : '<strong class="text-sky-300">蓝1P:</strong> WASD/方向键 四方向 · <kbd class="px-1.5 py-0.5 bg-white/10 rounded text-white">Space</kbd> 加速拉屎(需长度≥4)';
+  const is2p = state.controlMode === '2p';
+  let localTeam = state.localSide === 'red' ? 'red' : 'blue';
+  if (is2p) localTeam = 'blue';
+  else if (state.controlMode === 'online') {
+    const me = net.lobbyPlayers.find(p => p.id === net.myId);
+    localTeam = (me && me.team === 'red') ? 'red' : 'blue';
+  }
+  const hintColor = (!is2p && localTeam === 'red') ? 'text-rose-300' : 'text-sky-300';
+  const hintLabel = is2p ? '蓝1P' : (state.controlMode === 'online'
+    ? `🌐 你(${localTeam === 'blue' ? '蓝队' : '红队'})`
+    : (localTeam === 'blue' ? '蓝1P' : '红1P'));
+  document.getElementById('hint-p1').innerHTML =
+    `<strong class="${hintColor}">${hintLabel}:</strong> WASD/方向键 四方向 · <kbd class="px-1.5 py-0.5 bg-white/10 rounded text-white">Space</kbd> 加速拉屎(需长度≥4)`;
 
   ball.reset();
   spawnTeams();
@@ -269,7 +279,7 @@ let animId = null;
 
 const _guestAxis = new THREE.Vector3();
 // 房客端两帧快照之间的球体预测：水平匀速 + 竖直重力/落地反弹，并复刻实时的高度、贴地阴影与三维自转
-function extrapolateGuestBall(b, mesh, group, shadow, ring, dt) {
+export function extrapolateGuestBall(b, mesh, group, shadow, ring, dt) {
   b.x += b.vx * dt;
   b.z += b.vz * dt;
   if (b.y > b.r || b.vy > 0) {
@@ -304,6 +314,70 @@ function extrapolateGuestBall(b, mesh, group, shadow, ring, dt) {
   }
 }
 
+// 房客端球体光环与物理/房主端完全一致：主球随三维角速度曲线球变青/橙，金球恒为金色
+export function updateGuestBallRing(b) {
+  if (!b || !b.ring || !b.ring.material) return;
+  const bSpd = Math.hypot(b.vx, b.vz);
+  if (b === ball) {
+    const spinMag = Math.hypot(b.wx, b.wy, b.wz);
+    b.ring.material.color.setHex(spinMag > 2.2 ? 0x22d3ee : 0xf97316);
+    b.ring.material.opacity = bSpd > 2.2 ? Math.min(0.88, (bSpd - 2.2) / 14) : 0;
+  } else {
+    b.ring.material.color.setHex(0xfacc15);
+    b.ring.material.opacity = 0.65;
+  }
+}
+
+// 房客端本地玩家蛇的单帧转向预测：与主机 Snake.update 相同的 ≤3° 子步、折线细格顶点、
+// 弹柱避让、自咬挡停与缩圈边界钳制（导出供回归测试直接调用）
+export function stepGuestLocalSnake(s, dt) {
+  const spd = s.currentSpeed || SNAKE_BASE_SPEED;
+  const pad = SNAKE_HEAD_R + 0.15;
+  const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
+  const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
+  const targetAngle = FINE_DIRS[s.steerTarget].angle;
+  let dAng = targetAngle - s.headingAngle;
+  dAng = ((dAng + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  const maxStep = (spd / TURN_RADIUS) * dt;
+  const delta = Math.abs(dAng) > 1e-7 ? Math.max(-maxStep, Math.min(maxStep, dAng)) : 0;
+  const subCount = Math.max(1, Math.ceil(Math.abs(delta) / (DIR_STEP * 0.999)));
+  const subTurn = delta / subCount;
+  const subDist = (spd * dt) / subCount;
+  for (let sub = 0; sub < subCount; sub++) {
+    if (subTurn !== 0) {
+      s.headingAngle = (((s.headingAngle + subTurn) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    }
+    const hidx = Math.round(s.headingAngle / DIR_STEP) % DIR_COUNT;
+    const dd = FINE_DIRS[hidx];
+    let nextX = Math.max(-boundW + pad, Math.min(boundW - pad, s.x + dd.x * subDist));
+    let nextZ = Math.max(-boundH + pad, Math.min(boundH - pad, s.z + dd.z * subDist));
+    for (const bmp of state.bumpers) {
+      const bdx = nextX - bmp.x, bdz = nextZ - bmp.z;
+      const bdist = Math.hypot(bdx, bdz);
+      const minD = bmp.r + SNAKE_HEAD_R + 0.08;
+      if (bdist < minD && bdist > 1e-5) {
+        nextX = bmp.x + (bdx / bdist) * minD;
+        nextZ = bmp.z + (bdz / bdist) * minD;
+      }
+    }
+    if (s.hitsOwnBody(nextX, nextZ)) { nextX = s.x; nextZ = s.z; }
+    if (Math.hypot(nextX - s.x, nextZ - s.z) > 1e-6) {
+      if (s.points.length > 0 && hidx !== s.lastPathHeading) {
+        s.points[0] = { x: s.x, z: s.z };
+        s.points.splice(1, 0, { x: s.x, z: s.z });
+        s.lastPathHeading = hidx;
+      }
+      s.x = nextX; s.z = nextZ;
+      if (s.points.length > 0) { s.points[0].x = s.x; s.points[0].z = s.z; }
+    }
+  }
+  s.headingAngle = ((s.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  s.headingIdx = Math.round(s.headingAngle / DIR_STEP) % DIR_COUNT;
+  s.dir = cardinalFromFine(s.headingIdx);
+  s.visualAngle = FINE_DIRS[s.headingIdx].angle;
+  s.trimPolylineToLength();
+}
+
 export function animate(now) {
   animId = requestAnimationFrame(animate);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -316,39 +390,23 @@ export function animate(now) {
   if (state.gameState === 'playing' && state.controlMode === 'online' && net.role === 'guest') {
     // Guest client: smooth visual extrapolation between 60Hz host snapshots
     extrapolateGuestBall(ball, ballMesh, ballGroup, ball.shadow, ball.ring, dt);
-    if (extraBall.active) extrapolateGuestBall(extraBall, extraBallMesh, extraBallGroup, extraBall.shadow, extraBallRing, dt);
-    const bSpd = Math.hypot(ball.vx, ball.vz);
-    ballRing.material.opacity = bSpd > 2.2 ? Math.min(0.85, (bSpd - 2.2) / 14) : 0;
+    if (extraBall.active) extrapolateGuestBall(extraBall, extraBallMesh, extraBallGroup, extraBall.shadow, extraBall.ring, dt);
+    updateGuestBallRing(ball);
+    if (extraBall.active) updateGuestBallRing(extraBall);
     for (const s of state.snakes) {
       if (!s.alive) continue;
       const spd = s.currentSpeed || SNAKE_BASE_SPEED;
       const mine = s.controller === net.myId;
-      if (mine) {
-        // 自己的蛇按与主机相同的转弯半径做本地转向预测（不丢失转向）
-        const targetAngle = FINE_DIRS[s.steerTarget].angle;
-        let dAng = targetAngle - s.headingAngle;
-        dAng = ((dAng + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-        if (Math.abs(dAng) > 1e-7) {
-          const maxStep = (spd / TURN_RADIUS) * dt;
-          s.headingAngle = (((s.headingAngle + Math.max(-maxStep, Math.min(maxStep, dAng))) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-          s.headingIdx = Math.round(s.headingAngle / DIR_STEP) % DIR_COUNT;
-        }
-        s.visualAngle = FINE_DIRS[s.headingIdx].angle;
-      }
-      const dVec = FINE_DIRS[s.headingIdx] || FINE_DIRS[0];
       const pad = SNAKE_HEAD_R + 0.15;
       const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
       const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
-      const prevX = s.x, prevZ = s.z;
-      s.x = Math.max(-boundW + pad, Math.min(boundW - pad, s.x + dVec.x * spd * dt));
-      s.z = Math.max(-boundH + pad, Math.min(boundH - pad, s.z + dVec.z * spd * dt));
-      if (s.points.length > 0) {
-        if (mine && s.headingIdx !== s.lastPathHeading && Math.hypot(s.x - prevX, s.z - prevZ) > 1e-5) {
-          s.points[0] = { x: prevX, z: prevZ };
-          s.points.splice(1, 0, { x: prevX, z: prevZ });
-          s.lastPathHeading = s.headingIdx;
-        }
-        s.points[0].x = s.x; s.points[0].z = s.z;
+      if (mine) {
+        stepGuestLocalSnake(s, dt);
+      } else {
+        const dVec = FINE_DIRS[s.headingIdx] || FINE_DIRS[0];
+        s.x = Math.max(-boundW + pad, Math.min(boundW - pad, s.x + dVec.x * spd * dt));
+        s.z = Math.max(-boundH + pad, Math.min(boundH - pad, s.z + dVec.z * spd * dt));
+        if (s.points.length > 0) { s.points[0].x = s.x; s.points[0].z = s.z; }
       }
       s.rebuildContinuousBody();
       s.headGroup.position.set(s.x, SNAKE_HEAD_CENTER_Y, s.z);
@@ -360,6 +418,7 @@ export function animate(now) {
     }
     for (let i = 0; i < state.powerups.length; i++) {
       state.powerups[i].core.rotation.y += 2.5 * dt;
+      state.powerups[i].core.rotation.x += 1.4 * dt;
       state.powerups[i].mesh.position.y = 1.15 + Math.sin(elapsed * 4 + i) * 0.25;
       if (state.powerups[i].shadow) {
         state.powerups[i].shadow.position.y = 0.03 - state.powerups[i].mesh.position.y;
@@ -405,12 +464,13 @@ export function animate(now) {
     }
   } else if (state.gameState === 'goal_pause') {
     if (state.controlMode === 'online' && net.role === 'guest') {
-      ball.x += ball.vx * dt;
-      ball.z += ball.vz * dt;
-      ball.y += ball.vy * dt;
-      ball.vy -= 26.0 * dt;
-      if (ball.y < ball.r) { ball.y = ball.r; ball.vy = 0; }
-      ballGroup.position.set(ball.x, ball.y, ball.z);
+      // 进球暂停/回放阶段同样用完整物理外推（重力、落地反弹、贴地阴影/光环、三维自转、金球）
+      extrapolateGuestBall(ball, ballMesh, ballGroup, ball.shadow, ball.ring, dt);
+      updateGuestBallRing(ball);
+      if (extraBall.active) {
+        extrapolateGuestBall(extraBall, extraBallMesh, extraBallGroup, extraBall.shadow, extraBall.ring, dt);
+        updateGuestBallRing(extraBall);
+      }
     }
   }
 

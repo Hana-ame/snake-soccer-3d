@@ -354,15 +354,15 @@ export function updateShrinkVisuals() {
   const aw = Math.max(12, state.HALF_W - state.shrinkInset);
   const ah = Math.max(8, state.HALF_H - state.shrinkInset * 0.72);
   const GH = state.GOAL_HALF_H;
-  laserN.scale.set(aw * 2 + 0.7, 1, 1); laserN.position.set(0, 0.75, -ah - 0.175);
-  laserS.scale.set(aw * 2 + 0.7, 1, 1); laserS.position.set(0, 0.75, ah + 0.175);
+  laserN.scale.set(aw * 2 + 0.7, 1, 1); laserN.position.set(0, 0.70, -ah - 0.175);
+  laserS.scale.set(aw * 2 + 0.7, 1, 1); laserS.position.set(0, 0.70, ah + 0.175);
   const segLen = Math.max(0.001, ah - GH);
   const zc = (ah + GH) / 2;
   const showSeg = ah > GH + 0.01;
   for (const [mesh, sx, sz] of [[laserWn, -1, -1], [laserWs, -1, 1], [laserEn, 1, -1], [laserEs, 1, 1]]) {
     mesh.visible = showSeg;
     mesh.scale.set(1, 1, segLen);
-    mesh.position.set(sx * (aw + 0.175), 0.75, sz * zc);
+    mesh.position.set(sx * (aw + 0.175), 0.70, sz * zc);
   }
 }
 

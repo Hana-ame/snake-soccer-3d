@@ -160,7 +160,10 @@ export class Snake {
     this.primaryHex = this.team === 'blue' ? 0x38bdf8 : 0xf43f5e;
     this.secondaryHex = this.team === 'blue' ? 0x0369a1 : 0xbe123c;
     // 本地玩家高亮色必须跟随所属队伍：蓝队亮蓝、红队亮红（之前 p1 一律强制蓝色，导致选红方/加入红方时蛇变蓝）
-    if (this.controller === 'p1' || this.controller === 'p2') {
+    // 联机模式下房主 controller='host'、房客 controller=net.myId，同样属于本地玩家
+    const isLocalMe = this.controller === 'p1' || this.controller === 'p2' ||
+      (state.controlMode === 'online' && this.controller === net.myId);
+    if (isLocalMe) {
       this.primaryHex = this.team === 'blue' ? 0x0ea5e9 : 0xfb7185;
     }
 

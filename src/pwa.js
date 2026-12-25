@@ -248,6 +248,7 @@ function setupInstallUI() {
   if (window.matchMedia) {
     try {
       window.matchMedia('(display-mode: standalone)').addEventListener('change', refreshInstallUI);
+      window.matchMedia('(display-mode: fullscreen)').addEventListener('change', refreshInstallUI);
     } catch (_) {}
   }
 
