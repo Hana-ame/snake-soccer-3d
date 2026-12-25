@@ -1,18 +1,25 @@
-// ==================== 手机适配：自动横屏（CSS 旋转伪横屏 + 首触切原生横屏）与设备标记 ====================
+// ==================== 手机适配：自动横屏（CSS 旋转伪横屏 + 尽快自动全屏）+ 设备标记 ====================
 // 1. 在 <html> 上标记 .phone / .landscape / .rotate90 / .ew-lt760 / .ew-lt620 / .ew-lt600，供 styles/main.css 做手机端排版
 // 2. 自动横屏：
 //    - 手机竖握打开 → <html> 加 .rotate90，整页用 CSS rotate(90deg) 顺时针转成横屏布局（不依赖系统「自动旋转」开关，无引导层、无按钮）
-//    - 首次触摸/点击 → 静默尝试 requestFullscreen + screen.orientation.lock('landscape') 切到原生横屏（Android Chrome 可用）
-//      成功后系统视口变横屏 → 浏览器自己取消 rotate90，回到普通横屏布局；退出全屏 / 系统没锁成功 → rotate90 兜底，画面仍是横屏
-//    - iOS Safari（iPhone 无 Fullscreen API）→ 一直保持 CSS 伪横屏，用户把手机横过来后自然转正
+//    - 自动全屏：浏览器要求全屏必须由用户手势触发，所以页面加载先静默试一次，之后每一次点击/按键（click / keydown）都再试，
+//      成功进入全屏（document.fullscreenElement）或已是全屏显示（PWA fullscreen）就停；不必点任何专门的按钮
+//      进入全屏后再 screen.orientation.lock('landscape') 切原生横屏（Android Chrome 可用；iOS 无此 API → 保持 CSS 伪横屏）
+//    - 退出全屏后，下一次点击会再次自动全屏
 // 3. 逻辑视口（渲染尺寸 / 相机宽高比 / 触摸坐标）由 ./viewport.js 的 view 提供，rotate90 时 = innerHeight × innerWidth
 import { isTouchDevice } from './scene.js';
 import { setView } from './viewport.js';
 
 const root = document.documentElement;
 
+const MAX_FS_ATTEMPTS = 40;   // 防止某些环境（内嵌 webview 等永久拒绝全屏）无限重试
+const FS_RETRY_GAP = 400;     // ms，两次全屏尝试的最小间隔
+
 let lastRotate = false;
-let lockAttempted = false;
+let fsAttempts = 0;
+let fsLastTry = 0;
+let orientationLocked = false;
+let fsPending = false;
 
 function isPhoneDevice() {
   if (!isTouchDevice) return false;
@@ -29,9 +36,13 @@ function isPhysicalPortrait() {
 function isStandalone() {
   return !!(window.matchMedia && (
     window.matchMedia('(display-mode: standalone)').matches ||
-    window.matchMedia('(display-mode: fullscreen)').matches ||
     window.matchMedia('(display-mode: minimal-ui)').matches
   )) || window.navigator.standalone === true;
+}
+
+// 已以全屏显示模式运行（安装版 PWA，manifest display: fullscreen）→ 无需再请求全屏
+function isFullscreenDisplay() {
+  return !!(window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches);
 }
 
 function refresh() {
@@ -72,21 +83,50 @@ function refresh() {
   }
 }
 
-// 请求全屏并锁定横屏（必须在用户手势回调里调用）；失败静默返回 false
-async function tryNativeLandscape() {
-  let locked = false;
+// 请求全屏（兼容标准 + webkit 前缀）；成功返回 true
+async function requestFs() {
+  if (document.fullscreenElement) return true;
   try {
-    if (!document.fullscreenElement && root.requestFullscreen) {
+    if (root.requestFullscreen) {
       await root.requestFullscreen({ navigationUI: 'hide' });
+      return !!document.fullscreenElement;
     }
-  } catch (_) { /* 浏览器不支持 / 未授权全屏：继续尝试方向锁定 */ }
+    const wk = root.webkitRequestFullscreen || root.webkitRequestFullScreen;
+    if (wk) { wk.call(root); return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  } catch (_) { /* 没有用户手势 / 被策略拒绝 / 不支持：静默失败，等下一次点击再试 */ }
+  return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+// 锁定横屏（需已全屏；iOS Safari / 不支持的环境静默失败）
+async function lockLandscape() {
+  if (orientationLocked) return true;
   try {
     if (screen.orientation && screen.orientation.lock) {
       await screen.orientation.lock('landscape');
-      locked = true;
+      orientationLocked = true;
+      return true;
     }
-  } catch (_) { /* 没全屏 / iOS Safari 不支持：保持 CSS rotate90 伪横屏 */ }
-  return locked;
+  } catch (_) { /* 保持 CSS rotate90 伪横屏兜底 */ }
+  return false;
+}
+
+// 尽快自动全屏：每次点击 / 按键都试一次（不吞点击——只在 click 之后调，不在 pointerdown/touchstart 里调），
+// 已经是全屏 / 全屏显示模式 / 非手机 直接跳过；正在全屏过渡中也跳过。
+async function autoFullscreen() {
+  if (!isPhoneDevice()) return;
+  if (isFullscreenDisplay() || document.fullscreenElement || fsPending) return;
+  const now = Date.now();
+  if (fsAttempts >= MAX_FS_ATTEMPTS) return;
+  if (now - fsLastTry < FS_RETRY_GAP) return;
+  fsAttempts++;
+  fsLastTry = now;
+  fsPending = true;
+  try {
+    const ok = await requestFs();
+    if (ok) await lockLandscape(); // 全屏后立即锁横屏（部分浏览器要求必须在全屏之后才能 lock）
+  } finally {
+    fsPending = false;
+  }
 }
 
 export function initMobile() {
@@ -96,22 +136,26 @@ export function initMobile() {
   if (screen.orientation && screen.orientation.addEventListener) {
     screen.orientation.addEventListener('change', refresh);
   }
-  document.addEventListener('fullscreenchange', refresh);
-
-  // 首次触摸 / 点击：静默切原生横屏（全屏 + 锁定 landscape），只尝试一次
-  const autoNative = () => {
-    if (lockAttempted) return;
-    lockAttempted = true;
-    // 只有「手机 + 当前还在伪横屏（物理竖握）」才需要切原生；物理已横握无需任何操作
-    if (isPhoneDevice() && isPhysicalPortrait() && screen.orientation && screen.orientation.lock) {
-      tryNativeLandscape();
+  document.addEventListener('fullscreenchange', () => {
+    refresh();
+    if (document.fullscreenElement) {
+      lockLandscape(); // 全屏后补一次方向锁（只允许全屏后 lock 的浏览器也能锁上）
+    } else {
+      // 退出全屏：方向锁随之失效，下一次点击可再次自动全屏
+      orientationLocked = false;
+      fsLastTry = 0;
     }
-  };
-  window.addEventListener('pointerdown', autoNative, { capture: true, once: true });
-  window.addEventListener('touchstart', autoNative, { capture: true, once: true, passive: true });
+  });
 
-  // 已安装的 PWA（manifest 已写 orientation: landscape）：启动时直接尝试锁横屏
+  // 任何一次点击 / 按键都尝试自动全屏：最早能成功的时刻就是用户第一次点击（浏览器安全策略要求用户手势）
+  window.addEventListener('click', () => { autoFullscreen(); }, { capture: true });
+  window.addEventListener('keydown', () => { autoFullscreen(); }, { capture: true });
+
+  // 页面加载就先静默试一次（多数浏览器会以「需要用户手势」拒绝；已授权 / 独立窗口等环境能进就直接进）
+  autoFullscreen();
+
+  // 已安装的 PWA（manifest display: fullscreen + orientation: landscape）：启动时直接尝试锁横屏
   if (isStandalone() && screen.orientation && screen.orientation.lock) {
-    try { screen.orientation.lock('landscape').catch(() => {}); } catch (_) {}
+    try { screen.orientation.lock('landscape').then(() => { orientationLocked = true; }).catch(() => {}); } catch (_) {}
   }
 }
