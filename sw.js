@@ -5,7 +5,7 @@
 //   - CDN 依赖脚本/字体：缓存优先（离线也能打开游戏）
 //   - 其它跨域请求（如 PeerJS 信令服务器）：完全放行，不缓存
 
-const CACHE_VERSION = 'v13';
+const CACHE_VERSION = 'v14';
 const CACHE_NAME = `snake-soccer-3d-${CACHE_VERSION}`;
 
 const APP_SHELL = [

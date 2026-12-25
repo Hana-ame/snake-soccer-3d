@@ -609,7 +609,7 @@ export function applyGuestSnapshot(st) {
       const mesh = createPoopMesh();
       mesh.position.set(px, 0, pz);
       scene.add(mesh);
-      state.poops.push({ x: px, z: pz, r: 0.65, mesh, age: 1, maxAge: 99, ownerId: '' });
+      state.poops.push({ x: px, z: pz, r: 0.65, mesh, age: 1, maxAge: Infinity, ownerId: '' });
     } else {
       state.poops[i].x = px; state.poops[i].z = pz;
       state.poops[i].mesh.position.set(px, 0, pz);

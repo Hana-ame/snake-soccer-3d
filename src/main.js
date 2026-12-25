@@ -433,13 +433,9 @@ export function animate(now) {
       f.mesh.rotation.y += 2.2 * dt;
       f.mesh.position.set(f.x, 0.7 + Math.sin(elapsed * 3.5 + f.phase) * 0.18, f.z);
     }
-    for (let i = state.poops.length - 1; i >= 0; i--) {
-      const p = state.poops[i];
+    for (const p of state.poops) {
+      // 大便永久保留（除非被蛇吃掉，由 physics.js 移除）；age 仅用于自身短时免疫判定
       p.age += dt;
-      if (p.age > p.maxAge) {
-        scene.remove(p.mesh);
-        state.poops.splice(i, 1);
-      }
     }
     for (let i = state.powerups.length - 1; i >= 0; i--) {
       const pu = state.powerups[i];

@@ -88,14 +88,11 @@ export function createPoopMesh() {
 }
 
 export function spawnPoop(x, z, ownerId) {
-  if (state.poops.length > 35) {
-    const old = state.poops.shift();
-    scene.remove(old.mesh);
-  }
+  // 大便永久保留在场上，除非被蛇吃掉（不设数量上限淘汰、不按时间过期）
   const mesh = createPoopMesh();
   mesh.position.set(x, 0, z);
   scene.add(mesh);
-  state.poops.push({ x, z, r: 0.65, mesh, age: 0, maxAge: 18, ownerId });
+  state.poops.push({ x, z, r: 0.65, mesh, age: 0, maxAge: Infinity, ownerId });
   sfx.play('poop');
   spawnParticles(x, 0.4, z, 0x84cc16, 4, 3);
 }
