@@ -13,7 +13,7 @@ import {
   eyeWhiteMat, eyePupilMat, poopMat, poopHighlightMat,
   contactShadowGeo, contactShadowMat
 } from './scene.js';
-import { computeAI } from './ai.js';
+import { computeAI, distToSegmentSq } from './ai.js';
 import { getMyNickname } from './network.js';
 
 // ==================== PARTICLES (Pooled Materials + Hard Cap) ====================
@@ -401,6 +401,34 @@ export class Snake {
     this.points = trimmed;
   }
 
+  // 自咬判定（几何与 physics.js 旧自咬死亡检测一致）：候选蛇头位置 (px,pz) 是否压到自己的蛇身。
+  // 跳过头后 2.25 单位的脖子，保证真实转弯圆弧不被误判。
+  hitsOwnBody(px, pz) {
+    if (this.bodyLength <= 3.2) return false;
+    const selfHitR = SNAKE_HEAD_R * 0.72 + SNAKE_BODY_R * 0.68;
+    const selfHitRSq = selfHitR * selfHitR;
+    const skipNeck = 2.25;
+    let acc = 0;
+    for (let i = 0; i < this.points.length - 1; i++) {
+      const a = this.points[i];
+      const b = this.points[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (acc + segLen <= skipNeck) {
+        acc += segLen;
+        continue;
+      }
+      let ax = a.x, az = a.z;
+      if (acc < skipNeck && segLen > 1e-5) {
+        const t = (skipNeck - acc) / segLen;
+        ax = a.x + (b.x - a.x) * t;
+        az = a.z + (b.z - a.z) * t;
+      }
+      if (distToSegmentSq(px, pz, ax, az, b.x, b.z) < selfHitRSq) return true;
+      acc += segLen;
+    }
+    return false;
+  }
+
   // Build a smooth, seamless continuous 3D tube mesh along the 4-direction polyline
   rebuildContinuousBody() {
     // 1. 蛇身折线就是真实航向逐帧落点的轨迹（细网格圆弧），按弧长等距重采样成管状脊柱（完整落在 MAX_TUBE_RINGS 预算内）
@@ -739,6 +767,14 @@ export class Snake {
         nextX = bmp.x + (dx / dist) * minD;
         nextZ = bmp.z + (dz / dist) * minD;
       }
+    }
+
+    // 自咬保护（玩家控制的蛇：p1 / p2 / 联机玩家）：禁止咬到自己——下一位置会压到自己蛇身时，
+    // 参照撞边一样原地停下（位置不推进，vx/vz=0），航向仍可继续打方向，转开后就能走；不会死亡。
+    // AI 蛇不在此列，自咬照常死亡（由 physics.js 负责判定）。
+    if (this.controller !== 'ai' && this.hitsOwnBody(nextX, nextZ)) {
+      nextX = this.x;
+      nextZ = this.z;
     }
 
     const prevX = this.x, prevZ = this.z;

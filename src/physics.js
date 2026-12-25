@@ -577,7 +577,9 @@ export function resolveCollisions(dt) {
     }
     if (!s.alive) continue;
 
-    // 6. Hitting ANOTHER snake's body OR OWN body = INSTANT DEATH
+    // 6. Hitting ANOTHER snake's body = INSTANT DEATH
+    //    自咬（撞到自己蛇身）：玩家控制的蛇已在 entities.js Snake.update 里像撞边一样被挡停（不死）；
+    //    AI 蛇不享受该保护，仍按原规则自咬当场死亡。
     if (s.invulnTimer <= 0) {
       const hitBodyR = SNAKE_HEAD_R + SNAKE_BODY_R * 0.72;
       const hitBodyRSq = hitBodyR * hitBodyR;
@@ -598,8 +600,8 @@ export function resolveCollisions(dt) {
         if (dead) break;
       }
 
-      // Check self-collision (skip first 2.25 units of neck behind head so 90° turns are clean)
-      if (!dead && s.bodyLength > 3.2) {
+      // Check self-collision for AI snakes only（玩家蛇：自咬被挡停、不判死；别的蛇照常死亡）
+      if (!dead && s.controller === 'ai' && s.bodyLength > 3.2) {
         const selfHitR = SNAKE_HEAD_R * 0.72 + SNAKE_BODY_R * 0.68;
         const selfHitRSq = selfHitR * selfHitR;
         const skipNeck = 2.25;

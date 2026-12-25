@@ -59,3 +59,7 @@
 1. 合并覆盖到你原有的 `snake-soccer-3d` 仓库即可，不影响现有 GitHub Pages。
 2. 在仓库 **Settings → Actions → General → Workflow permissions** 勾选 **Read and write permissions**。
 3. 推送标签 `git tag v1.0.0 && git push origin v1.0.0`（或在 Actions 手动点 **Build Windows EXE Release**），即可在 **Releases** 拿到 `.exe` 安装包。
+## 🐍 自咬保护（玩家蛇撞自己蛇身 = 撞边停下）
+- 玩家控制的蛇（本地 1P/2P、联机玩家，`controller !== 'ai'`）禁止咬到自己：`Snake.update` 在推进位置前用 `hitsOwnBody(nextX, nextZ)` 检查下一位置是否会压到自己蛇身（跳过脖子 2.25 单位，与旧自咬判定几何一致），会撞上时像撞球场边缘一样原地停下（位置不推进、`vx/vz = 0`），不会死亡；停下后航向照常可打方向（±100° 内），转开后即可继续前进。
+- 别的蛇照常死亡：撞到其他蛇身（任意蛇）、吃屎、撞断尾路障、被球碾杀对玩家蛇不变；AI 蛇不享受自咬保护，自咬仍按原规则当场死亡（`physics.js` 自咬判定只对 `controller === 'ai'` 生效）。
+- 实测（headless，`E:\snake-soccer-test\selftest.mjs`）：玩家蛇撞向自己身体时停在距蛇身 1.14 处（自咬判定半径 1.068）、150 帧间距 0 且始终存活；打方向 60 帧后向北移动 16.01 单位并存活；撞别的蛇身照常死亡；AI 蛇同样几何自咬在 x=4.15 处死亡；AI 蛇撞别的蛇身照常死亡。
