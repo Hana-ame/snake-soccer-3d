@@ -5,7 +5,7 @@
 //   - CDN 依赖脚本/字体：缓存优先（离线也能打开游戏）
 //   - 其它跨域请求（如 PeerJS 信令服务器）：完全放行，不缓存
 
-const CACHE_VERSION = 'v16';
+const CACHE_VERSION = 'v17';
 const CACHE_NAME = `snake-soccer-3d-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -122,7 +122,7 @@ self.addEventListener('fetch', event => {
 async function networkFirstNavigation(req) {
   const cache = await caches.open(CACHE_NAME);
   try {
-    const fresh = await fetch(req);
+    const fresh = await fetch(req, { cache: 'no-cache' });
     if (fresh && fresh.ok) {
       cache.put(scopeUrl('./index.html'), fresh.clone()).catch(() => {});
     }
@@ -143,7 +143,7 @@ async function networkFirstNavigation(req) {
 async function networkFirstAsset(req) {
   const cache = await caches.open(CACHE_NAME);
   try {
-    const fresh = await fetch(req);
+    const fresh = await fetch(req, { cache: 'no-cache' });
     if (fresh && fresh.ok) cache.put(req, fresh.clone()).catch(() => {});
     return fresh;
   } catch (_) {

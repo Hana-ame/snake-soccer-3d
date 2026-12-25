@@ -47,7 +47,7 @@
       <!-- Left quick info -->
       <div id="hud-info" class="hidden sm:flex items-center gap-2 pointer-events-auto">
         <div class="glass px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2">
-          <span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span>
+          <span id="p1-color-dot" class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span>
           <span id="p1-len-label">长度: 2.0</span>
           <span class="text-slate-400">|</span>
           <span id="p1-status-label" class="text-slate-400">长度不足加速</span>
@@ -123,11 +123,11 @@
   <div id="player-edge-arrow" class="fixed pointer-events-none hidden z-30 -translate-x-1/2 -translate-y-1/2">
     <div class="flex flex-col items-center">
       <div id="player-edge-rot" class="w-8 h-8 flex items-center justify-center drop-shadow-[0_0_10px_rgba(250,204,21,0.95)]">
-        <svg viewBox="0 0 24 24" class="w-7 h-7 fill-amber-400 stroke-slate-950 stroke-[1.5]">
+        <svg id="player-edge-svg" viewBox="0 0 24 24" class="w-7 h-7 fill-amber-400 stroke-slate-950 stroke-[1.5]">
           <path d="M12 2L21 20L12 15.5L3 20Z"/>
         </svg>
       </div>
-      <span class="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black shadow">你</span>
+      <span id="player-edge-badge" class="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black shadow">你</span>
     </div>
   </div>
 
@@ -194,7 +194,7 @@
         </div>
         <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
           <span class="font-bold text-rose-300">💀 碾压 &amp; 撞身：</span>
-          <span class="text-slate-300">球碾蛇身、撞自己/他蛇身均即死。</span>
+          <span class="text-slate-300">球碾蛇身即死；玩家自咬会像撞边一样停下，撞其他蛇身仍即死。</span>
         </div>
         <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
           <span class="font-bold text-amber-300">🚀 短身禁加速：</span>

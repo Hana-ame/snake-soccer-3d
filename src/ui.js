@@ -47,6 +47,16 @@ export function updateHUD() {
 
   const myCtrl = state.controlMode === 'online' ? net.myId : 'p1';
   const p1 = state.snakes.find(s => s.controller === myCtrl);
+  // 左上角状态圆点与屏外「你」指示箭头跟随本地蛇颜色（红方为红色 #f43f5e，蓝方保持蓝/琥珀）
+  const localIsRed = !!p1 && p1.team === 'red';
+  const hudDot = document.getElementById('p1-color-dot');
+  if (hudDot) hudDot.style.background = localIsRed ? '#f43f5e' : '#38bdf8';
+  const edgeSvg = document.getElementById('player-edge-svg');
+  const edgeRot = document.getElementById('player-edge-rot');
+  const edgeBadge = document.getElementById('player-edge-badge');
+  if (edgeSvg) edgeSvg.style.fill = localIsRed ? '#f43f5e' : '#fbbf24';
+  if (edgeRot) edgeRot.style.filter = localIsRed ? 'drop-shadow(0 0 10px rgba(244,63,94,0.95))' : 'drop-shadow(0 0 10px rgba(250,204,21,0.95))';
+  if (edgeBadge) edgeBadge.style.background = localIsRed ? '#f43f5e' : '#fbbf24';
   if (p1) {
     document.getElementById('p1-len-label').textContent = `长度: ${p1.bodyLength.toFixed(1)} · 速度 ${(p1.currentSpeed || SNAKE_BASE_SPEED).toFixed(1)}`;
     const st = document.getElementById('p1-status-label');
