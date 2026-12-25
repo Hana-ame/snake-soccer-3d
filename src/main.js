@@ -1,6 +1,6 @@
 // ==================== 主入口：比赛流程与 60Hz 固定步长模拟/渲染循环 ====================
 import {
-  FIELD_PRESETS, DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT
+  FIELD_PRESETS, DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT, SNAKE_HEAD_CENTER_Y
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -292,7 +292,7 @@ export function animate(now) {
       s.x += dVec.x * spd * dt;
       s.z += dVec.z * spd * dt;
       if (s.points.length > 0) { s.points[0].x = s.x; s.points[0].z = s.z; }
-      s.headGroup.position.set(s.x, 0.72, s.z);
+      s.headGroup.position.set(s.x, SNAKE_HEAD_CENTER_Y, s.z);
     }
     for (const f of state.foods) {
       f.mesh.rotation.y += 2.2 * dt;
@@ -347,7 +347,10 @@ export function animate(now) {
     if (state.controlMode === 'online' && net.role === 'guest') {
       ball.x += ball.vx * dt;
       ball.z += ball.vz * dt;
-      ballGroup.position.set(ball.x, ball.r, ball.z);
+      ball.y += ball.vy * dt;
+      ball.vy -= 26.0 * dt;
+      if (ball.y < ball.r) { ball.y = ball.r; ball.vy = 0; }
+      ballGroup.position.set(ball.x, ball.y, ball.z);
     }
   }
 

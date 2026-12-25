@@ -1,6 +1,6 @@
 // ==================== 游戏实体：3D连续管道蛇（含断尾求生）、食物、大便、道具、粒子 ====================
 import {
-  DIRS, SNAKE_BASE_SPEED, SNAKE_BOOST_SPEED, SNAKE_HEAD_R, SNAKE_BODY_R,
+  DIRS, SNAKE_BASE_SPEED, SNAKE_BOOST_SPEED, SNAKE_HEAD_R, SNAKE_BODY_R, SNAKE_HEAD_CENTER_Y,
   RADIAL_SEGS, START_BODY_LEN, MIN_BOOST_LEN, MAX_BODY_LEN,
   BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES
 } from './config.js';
@@ -581,7 +581,7 @@ export class Snake {
     this.bodyGeo.setDrawRange(0, ptr);
 
     // Update head transform (exact same centerY as tube ring i=0 for seamless join)
-    const headCenterY = SNAKE_BODY_R * 0.80 + 0.04;
+    const headCenterY = SNAKE_HEAD_CENTER_Y;
     this.headGroup.position.set(this.x, headCenterY, this.z);
     this.headGroup.rotation.y = -this.visualAngle;
     this.headMat.color.copy(this.boosting ? this.cBoost : this.cPrimary);

@@ -31,6 +31,7 @@ export const SNAKE_BASE_SPEED = 12.6;
 export const SNAKE_BOOST_SPEED = 20.4;
 export const SNAKE_HEAD_R = 0.86;
 export const SNAKE_BODY_R = 0.66;
+export const SNAKE_HEAD_CENTER_Y = SNAKE_BODY_R * 0.80 + 0.04; // 蛇头/蛇身管道中心离地高度（真 3D 碰撞用）
 export const RADIAL_SEGS = 8;
 
 export const START_BODY_LEN = 2.0;
@@ -45,6 +46,17 @@ export const BALL_LINEAR_DRAG = 0.60;
 export const BALL_MAX_SPEED = 36.0;
 export const WALL_RESTITUTION = 0.86;
 export const NET_RESTITUTION = 0.30;
+
+// 真 3D 足球：垂直方向物理（受击上抛 → 抛物线飞行 → 落地弹跳）
+export const BALL_GRAVITY = 26.0;             // 重力加速度（世界单位/s²）
+export const BALL_AIR_DRAG = 0.12;            // 空中水平空气阻力（远小于地面滚动阻力）
+export const BALL_GROUND_RESTITUTION = 0.58;  // 落地反弹系数
+export const BALL_BOUNCE_MIN_VY = 1.8;        // 落地竖直速度低于该值就不再弹起
+export const BALL_LOFT_FACTOR = 0.36;         // 受击上抛初速 = 击后水平速度 × 该系数
+export const BALL_LOFT_MIN = 3.6;             // 轻碰也有小幅弹起
+export const BALL_LOFT_MAX = 12.5;            // 普通射门最高上抛初速（球心最高 ≈ 4.3，可越过横梁）
+export const BALL_LOFT_POWER_BONUS = 2.2;     // 火焰爆射额外上抛
+export const GOAL_HEIGHT = 4.0;               // 球门横梁高度（与 scene.js 球门几何一致）
 
 export const MATCH_DURATION = 120;
 

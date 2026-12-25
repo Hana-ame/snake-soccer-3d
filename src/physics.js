@@ -2,7 +2,9 @@
 import {
   FIELD_THEMES, DIRS, GOAL_DEPTH, POST_R, SNAKE_HEAD_R, SNAKE_BODY_R,
   BALL_BASE_R, BALL_LINEAR_DRAG, BALL_MAX_SPEED,
-  WALL_RESTITUTION, NET_RESTITUTION
+  WALL_RESTITUTION, NET_RESTITUTION,
+  BALL_GRAVITY, BALL_AIR_DRAG, BALL_GROUND_RESTITUTION, BALL_BOUNCE_MIN_VY,
+  BALL_LOFT_FACTOR, BALL_LOFT_MIN, BALL_LOFT_MAX, BALL_LOFT_POWER_BONUS, GOAL_HEIGHT, SNAKE_HEAD_CENTER_Y
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -12,8 +14,10 @@ import {
   buildStadium, updateShrinkVisuals
 } from './scene.js';
 import { distToSegmentSq } from './ai.js';
-import { spawnParticles, spawnFood } from './entities.js';
+import { spawnParticles, spawnFood, createPoopMesh } from './entities.js';
 import { broadcastToGuests, sendToHost } from './network.js';
+
+const _replayAxis = new THREE.Vector3();
 
 // ==================== PURE RIGID-BODY BALL PHYSICS ====================
 export function resolveCircleBounce(b, cx, cz, cr, restitution, boostMult = 1.0) {
@@ -61,15 +65,31 @@ export function stepSingleBall(b, dt, checkGoal) {
     b.spin = 0;
   }
 
+  // --- 真 3D 垂直运动：重力 + 落地弹跳（b.y 为球心高度，静止时 = b.r） ---
+  b.vy -= BALL_GRAVITY * dt;
+  b.y += b.vy * dt;
+  let grounded = false;
+  if (b.y <= b.r) {
+    b.y = b.r;
+    if (b.vy < -BALL_BOUNCE_MIN_VY) {
+      b.vy = -b.vy * BALL_GROUND_RESTITUTION;
+      sfx.play('bounce');
+      spawnParticles(b.x, 0.25, b.z, 0xffffff, 4, 5);
+    } else {
+      b.vy = 0;
+    }
+    grounded = true;
+  }
+
   // Integrate position
   b.x += b.vx * dt;
   b.z += b.vz * dt;
 
-  // Continuous exponential rolling drag (theme-aware: Ice is super slippery!)
-  const damp = Math.exp(-themeSpec.drag * dt);
+  // Continuous exponential drag: 地面滚动用主题阻力（冰面超滑），空中只有很小的空气阻力
+  const damp = Math.exp(-(grounded ? themeSpec.drag : BALL_AIR_DRAG) * dt);
   b.vx *= damp;
   b.vz *= damp;
-  if (Math.hypot(b.vx, b.vz) < 0.05) { b.vx = 0; b.vz = 0; }
+  if (grounded && Math.hypot(b.vx, b.vz) < 0.05) { b.vx = 0; b.vz = 0; }
 
   const wallRest = themeSpec.wallRest;
   const effH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
@@ -83,9 +103,10 @@ export function stepSingleBall(b, dt, checkGoal) {
     if (b.vz > 0) { b.vz = -b.vz * wallRest; b.spin *= 0.7; sfx.play('bounce'); }
   }
 
-  // West & East walls: solid outside goal mouth, open inside goal mouth
+  // West & East walls: solid outside goal mouth (or above the crossbar), open inside goal mouth under the bar
   const inGoalMouthZ = Math.abs(b.z) < (state.GOAL_HALF_H - b.r * 0.15);
-  if (!inGoalMouthZ) {
+  const underBar = b.y - b.r * 0.35 < GOAL_HEIGHT;
+  if (!inGoalMouthZ || !underBar) {
     if (b.x - b.r < -state.HALF_W) {
       b.x = -state.HALF_W + b.r;
       if (b.vx < 0) { b.vx = -b.vx * wallRest; b.spin *= 0.7; sfx.play('bounce'); }
@@ -113,22 +134,54 @@ export function stepSingleBall(b, dt, checkGoal) {
     }
   }
 
-  // 4 circular goalposts
-  resolveCircleBounce(b, -state.HALF_W, -state.GOAL_HALF_H, POST_R, 0.85);
-  resolveCircleBounce(b, -state.HALF_W,  state.GOAL_HALF_H, POST_R, 0.85);
-  resolveCircleBounce(b,  state.HALF_W, -state.GOAL_HALF_H, POST_R, 0.85);
-  resolveCircleBounce(b,  state.HALF_W,  state.GOAL_HALF_H, POST_R, 0.85);
+  // 4 circular goalposts (vertical posts: only below the crossbar height)
+  if (b.y - b.r < GOAL_HEIGHT) {
+    resolveCircleBounce(b, -state.HALF_W, -state.GOAL_HALF_H, POST_R, 0.85);
+    resolveCircleBounce(b, -state.HALF_W,  state.GOAL_HALF_H, POST_R, 0.85);
+    resolveCircleBounce(b,  state.HALF_W, -state.GOAL_HALF_H, POST_R, 0.85);
+    resolveCircleBounce(b,  state.HALF_W,  state.GOAL_HALF_H, POST_R, 0.85);
+  }
 
-  // Pinball neon bumpers: elastic super-bounce!
+  // 3D crossbar: horizontal bars at (±HALF_W, GOAL_HEIGHT) spanning the goal mouth along z
+  for (const sx of [-1, 1]) {
+    if (Math.abs(b.z) > state.GOAL_HALF_H + POST_R) continue;
+    const barX = sx * state.HALF_W;
+    const cbx = b.x - barX;
+    const cby = b.y - GOAL_HEIGHT;
+    const cbd = Math.hypot(cbx, cby);
+    const cbMin = b.r + POST_R;
+    if (cbd < cbMin && cbd > 1e-5) {
+      const cnx = cbx / cbd;
+      const cny = cby / cbd;
+      b.x = barX + cnx * (cbMin + 0.005);
+      b.y = Math.max(b.r, GOAL_HEIGHT + cny * (cbMin + 0.005));
+      const cbn = b.vx * cnx + b.vy * cny;
+      if (cbn < 0) {
+        b.vx -= 1.82 * cbn * cnx;
+        b.vy -= 1.82 * cbn * cny;
+        b.spin *= 0.7;
+        sfx.play('bounce');
+      }
+    }
+  }
+
+  // Pinball neon bumpers (2.2 high): only collide while the ball is at/below bumper height
   for (const bmp of state.bumpers) {
-    if (resolveCircleBounce(b, bmp.x, bmp.z, bmp.r, 1.0, 1.32)) {
+    if (b.y - b.r < 2.2 && resolveCircleBounce(b, bmp.x, bmp.z, bmp.r, 1.0, 1.32)) {
       bmp.flash = 0.25;
       spawnParticles(bmp.x, 1.8, bmp.z, 0xe879f9, 8, 8);
     }
   }
 
-  // Visual position & rolling rotation + curveball ring tint
-  b.meshGroup.position.set(b.x, b.r, b.z);
+  // Visual position (真 3D 高度) & rolling rotation + curveball ring tint
+  const airH = Math.max(0, b.y - b.r); // 球底离地高度
+  b.meshGroup.position.set(b.x, b.y, b.z);
+  if (b.shadow) {
+    // 接触阴影永远贴地，随高度缩小变淡（组内局部坐标 = 世界贴地 y - 球心 y）
+    b.shadow.position.y = 0.03 - b.y;
+    b.shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - airH * 0.055));
+  }
+  if (b.ring) b.ring.position.y = 0.08 - b.y;
   const bSpd = Math.hypot(b.vx, b.vz);
   if (bSpd > 0.05) {
     const axis = new THREE.Vector3(b.vz, 0, -b.vx).normalize();
@@ -143,16 +196,20 @@ export function stepSingleBall(b, dt, checkGoal) {
     b.ring.material.opacity = 0.65;
   }
 
-  // Idle ball detection: flash after 4.0s away from center, respawn at center after 6.5s
+  // Idle ball detection: flash after 4.0s away from center, respawn at center after 6.5s（须已落地）
   if (checkGoal && state.gameState === 'playing') {
-    if (bSpd < 0.35 && (Math.abs(b.x) > 3.5 || Math.abs(b.z) > 3.5)) {
+    const restingOnGround = airH < 0.06 && Math.abs(b.vy) < 0.8;
+    if (restingOnGround && bSpd < 0.35 && (Math.abs(b.x) > 3.5 || Math.abs(b.z) > 3.5)) {
       b.idleTimer = (b.idleTimer || 0) + dt;
       if (b.idleTimer >= 6.5) {
         b.x = 0;
         b.z = (b === extraBall && Math.hypot(ball.x, ball.z) < 3.0) ? (Math.random() < 0.5 ? -3.2 : 3.2) : 0;
+        b.y = b.r; b.vy = 0;
         b.vx = 0; b.vz = 0; b.spin = 0; b.idleTimer = 0;
         b.mesh.visible = true;
-        b.meshGroup.position.set(b.x, b.r, b.z);
+        b.meshGroup.position.set(b.x, b.y, b.z);
+        if (b.shadow) { b.shadow.position.y = 0.03 - b.y; b.shadow.scale.setScalar(BALL_BASE_R * 1.12); }
+        if (b.ring) b.ring.position.y = 0.08 - b.y;
         spawnParticles(b.x, 1.4, b.z, b === extraBall ? 0xfacc15 : 0x38bdf8, 8, 9);
         sfx.play('powerup');
         hooks.addFeed(b === extraBall ? '⚽ 金球长时间静止，已回中圈重新发球！' : '⚽ 足球长时间静止，已回中圈重新发球！');
@@ -169,8 +226,8 @@ export function stepSingleBall(b, dt, checkGoal) {
     }
   }
 
-  // Goal detection: ball CENTER crosses goal line inside goal mouth
-  if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H) {
+  // Goal detection: ball CENTER crosses goal line inside goal mouth AND below the crossbar
+  if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H && b.y < GOAL_HEIGHT) {
     if (b.x < -state.HALF_W) {
       onGoalScored('red');
     } else if (b.x > state.HALF_W) {
@@ -184,15 +241,17 @@ export function stepBallPhysics(dt, checkGoal) {
   if (extraBall.active) {
     stepSingleBall(extraBall, dt, checkGoal);
   }
-  // Elastic ball-vs-ball collision during Double Ball!
+  // Elastic ball-vs-ball collision during Double Ball!（真 3D：用球心三维距离与三维法线）
   if (extraBall.active) {
     let dx = extraBall.x - ball.x;
+    let dy = extraBall.y - ball.y;
     let dz = extraBall.z - ball.z;
-    let dist = Math.hypot(dx, dz);
+    let dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
     const minDist = ball.r + extraBall.r;
     if (dist < minDist) {
-      if (dist < 0.0001) { dx = 1; dz = 0; dist = 1; }
+      if (dist < 0.0001) { dx = 1; dy = 0; dz = 0; dist = 1; }
       const nx = dx / dist;
+      const ny = dy / dist;
       const nz = dz / dist;
       const m1 = ball.r * ball.r;
       const m2 = extraBall.r * extraBall.r;
@@ -201,18 +260,23 @@ export function stepBallPhysics(dt, checkGoal) {
       const invSum = inv1 + inv2;
       const overlap = minDist - dist;
       ball.x -= nx * overlap * (inv1 / invSum);
+      ball.y = Math.max(ball.r, ball.y - ny * overlap * (inv1 / invSum));
       ball.z -= nz * overlap * (inv1 / invSum);
       extraBall.x += nx * overlap * (inv2 / invSum);
+      extraBall.y = Math.max(extraBall.r, extraBall.y + ny * overlap * (inv2 / invSum));
       extraBall.z += nz * overlap * (inv2 / invSum);
 
       const rvx = extraBall.vx - ball.vx;
+      const rvy = extraBall.vy - ball.vy;
       const rvz = extraBall.vz - ball.vz;
-      const vn = rvx * nx + rvz * nz;
+      const vn = rvx * nx + rvy * ny + rvz * nz;
       if (vn < 0) {
         const j = -(1 + 0.92) * vn / invSum;
         ball.vx -= j * inv1 * nx;
+        ball.vy -= j * inv1 * ny;
         ball.vz -= j * inv1 * nz;
         extraBall.vx += j * inv2 * nx;
+        extraBall.vy += j * inv2 * ny;
         extraBall.vz += j * inv2 * nz;
 
         // Clamp speeds & exchange subtle spin
@@ -220,6 +284,8 @@ export function stepBallPhysics(dt, checkGoal) {
         if (s1 > BALL_MAX_SPEED) { ball.vx = (ball.vx / s1) * BALL_MAX_SPEED; ball.vz = (ball.vz / s1) * BALL_MAX_SPEED; }
         const s2 = Math.hypot(extraBall.vx, extraBall.vz);
         if (s2 > BALL_MAX_SPEED) { extraBall.vx = (extraBall.vx / s2) * BALL_MAX_SPEED; extraBall.vz = (extraBall.vz / s2) * BALL_MAX_SPEED; }
+        if (ball.vy > 16) ball.vy = 16;
+        if (extraBall.vy > 16) extraBall.vy = 16;
 
         const avgSpin = (ball.spin + extraBall.spin) * 0.25;
         ball.spin = ball.spin * 0.7 - avgSpin;
@@ -227,10 +293,10 @@ export function stepBallPhysics(dt, checkGoal) {
         ball.idleTimer = 0;
         extraBall.idleTimer = 0;
         sfx.play('bounce');
-        spawnParticles((ball.x + extraBall.x) * 0.5, 1.3, (ball.z + extraBall.z) * 0.5, 0xfef08a, 5, 8);
+        spawnParticles((ball.x + extraBall.x) * 0.5, (ball.y + extraBall.y) * 0.5, (ball.z + extraBall.z) * 0.5, 0xfef08a, 5, 8);
       }
-      ball.meshGroup.position.set(ball.x, ball.r, ball.z);
-      extraBall.meshGroup.position.set(extraBall.x, extraBall.r, extraBall.z);
+      ball.meshGroup.position.set(ball.x, ball.y, ball.z);
+      extraBall.meshGroup.position.set(extraBall.x, extraBall.y, extraBall.z);
     }
   }
 }
@@ -238,10 +304,10 @@ export function stepBallPhysics(dt, checkGoal) {
 export function resolveCollisions(dt) {
   const activeBalls = extraBall.active ? [ball, extraBall] : [ball];
 
-  // Balls crush severed-tail obstacles on contact!
+  // Balls crush severed-tail obstacles on contact!（飞得高于路障时不会撞到）
   for (const b of activeBalls) {
     const bSpd = Math.hypot(b.vx, b.vz);
-    if (bSpd > 1.8) {
+    if (bSpd > 1.8 && b.y - b.r < 1.25) {
       for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
         const blk = state.severedBlocks[i];
         if (Math.hypot(b.x - blk.x, b.z - blk.z) < b.r + blk.r) {
@@ -259,38 +325,49 @@ export function resolveCollisions(dt) {
   for (const s of state.snakes) {
     if (!s.alive) continue;
 
-    // 1. PURE PHYSICS Snake HEAD kicks active ball(s) — with Magnus curveball spin!
+    // 1. PURE PHYSICS Snake HEAD kicks active ball(s) — 真 3D 球-球碰撞（三维球心距离/法线，含竖直分量）+ Magnus spin
     for (const b of activeBalls) {
       const bMass = (b === ball && state.giantBallTimer > 0) ? 2.4 : 1.0;
       const dxB = b.x - s.x;
+      const dyB = b.y - SNAKE_HEAD_CENTER_Y;
       const dzB = b.z - s.z;
-      const distB = Math.hypot(dxB, dzB);
+      const distB = Math.sqrt(dxB * dxB + dyB * dyB + dzB * dzB);
       const minHeadBall = SNAKE_HEAD_R + b.r;
 
       if (distB < minHeadBall && distB > 1e-5) {
         const nx = dxB / distB;
+        const ny = dyB / distB;
         const nz = dzB / distB;
         b.x = s.x + nx * (minHeadBall + 0.02);
+        b.y = Math.max(b.r, SNAKE_HEAD_CENTER_Y + ny * (minHeadBall + 0.02));
         b.z = s.z + nz * (minHeadBall + 0.02);
 
         const snakeMass = 0.75 + Math.pow(s.bodyLength, 0.85) * 0.28;
         const e = s.buffs.power > 0 ? 1.48 : 1.04;
 
         const rvx = b.vx - s.vx;
+        const rvy = b.vy;
         const rvz = b.vz - s.vz;
-        const vn = rvx * nx + rvz * nz;
+        const vn = rvx * nx + rvy * ny + rvz * nz;
 
         if (vn < 0) {
           const j = -(1 + e) * vn / (1 / bMass + 1 / snakeMass);
           b.vx += (j / bMass) * nx;
+          b.vy += (j / bMass) * ny;
           b.vz += (j / bMass) * nz;
 
-          // Tangential slice imparts Magnus curveball spin!
+          // Tangential slice imparts Magnus curveball spin! (水平切向)
           const tx = -nz, tz = nx;
           const vt = rvx * tx + rvz * tz;
           b.vx -= vt * 0.14 * tx;
           b.vz -= vt * 0.14 * tz;
           b.spin = Math.max(-14, Math.min(14, b.spin - vt * 0.30));
+
+          // 受击飞行：击后水平速度越快上抛越高，火焰爆射再额外加高（之后在重力下走抛物线）
+          const postH0 = Math.hypot(b.vx, b.vz);
+          let loft = Math.min(BALL_LOFT_MAX, Math.max(BALL_LOFT_MIN, postH0 * BALL_LOFT_FACTOR));
+          if (s.buffs.power > 0) loft = Math.min(BALL_LOFT_MAX + BALL_LOFT_POWER_BONUS, loft + BALL_LOFT_POWER_BONUS);
+          if (b.vy < loft) b.vy = loft;
         }
 
         b.lastKicker = s;
@@ -306,10 +383,10 @@ export function resolveCollisions(dt) {
         if (postSpeed > 18 || s.buffs.power > 0) {
           sfx.play('powerkick');
           state.screenShake = Math.max(state.screenShake, 0.22);
-          spawnParticles(b.x, b.r, b.z, Math.abs(b.spin) > 3.5 ? 0x22d3ee : 0xf97316, 10, 9);
+          spawnParticles(b.x, b.y, b.z, Math.abs(b.spin) > 3.5 ? 0x22d3ee : 0xf97316, 10, 9);
         } else {
           sfx.play('kick');
-          spawnParticles(b.x, b.r, b.z, 0xffffff, 5, 5);
+          spawnParticles(b.x, b.y, b.z, 0xffffff, 5, 5);
         }
       }
     }
@@ -326,9 +403,9 @@ export function resolveCollisions(dt) {
     }
     if (!s.alive) continue;
 
-    // 2. TWIST: Ball crushing continuous snake BODY kills the snake!
+    // 2. TWIST: Ball crushing continuous snake BODY kills the snake!（真 3D：球底高于蛇身时从上方飞过不碾压）
     const ballSpeed = Math.hypot(ball.vx, ball.vz);
-    if (s.invulnTimer <= 0 && ballSpeed > 2.4) {
+    if (s.invulnTimer <= 0 && ballSpeed > 2.4 && ball.y - ball.r < 1.25) {
       const hitR = ball.r + SNAKE_BODY_R * 0.80;
       const hitRSq = hitR * hitR;
       // Skip neck segment right behind head during brief kickImmunity
@@ -575,9 +652,11 @@ export function activateDoubleBall(feedMsg) {
   extraBall.spin = 0;
   extraBall.idleTimer = 0;
   extraBall.r = BALL_BASE_R;
+  extraBall.y = BALL_BASE_R;
+  extraBall.vy = 0;
   extraBallMesh.visible = true;
   extraBallGroup.visible = true;
-  extraBallGroup.position.set(extraBall.x, extraBall.r, extraBall.z);
+  extraBallGroup.position.set(extraBall.x, extraBall.y, extraBall.z);
   hooks.addFeed(feedMsg || '🎉 ⚽⚽ 双球时刻开启！两颗球都能进球，直到进球才消失！');
 }
 
@@ -602,6 +681,10 @@ export function triggerChaosEvent() {
 
 const replayPowerupPool = [];
 let replayPrevPowerups = [];
+let replayPrevBallPos = null;
+let replayPrevExtraPos = null;
+
+// ---- 回放复刻池：能量道具 / 食物 / 大便 / 断尾路障（回放期间隐藏实时物体，按帧复刻显示，保证场上道具也参与回放） ----
 export function ensureReplayPowerupMesh(idx) {
   while (replayPowerupPool.length <= idx) {
     const g = new THREE.Group();
@@ -625,17 +708,73 @@ export function ensureReplayPowerupMesh(idx) {
   return replayPowerupPool[idx];
 }
 
+const replayFoodPool = [];
+function ensureReplayFoodMesh(idx) {
+  while (replayFoodPool.length <= idx) {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.42, 8, 6),
+      new THREE.MeshLambertMaterial({ color: 0x4ade80, emissive: 0x4ade80, emissiveIntensity: 0.35 })
+    );
+    mesh.visible = false;
+    scene.add(mesh);
+    replayFoodPool.push(mesh);
+  }
+  return replayFoodPool[idx];
+}
+
+const replayPoopPool = [];
+function ensureReplayPoopMesh(idx) {
+  while (replayPoopPool.length <= idx) {
+    const mesh = createPoopMesh();
+    mesh.visible = false;
+    scene.add(mesh);
+    replayPoopPool.push(mesh);
+  }
+  return replayPoopPool[idx];
+}
+
+const replayBlockPool = [];
+function ensureReplayBlockMesh(idx) {
+  while (replayBlockPool.length <= idx) {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.12, 0.92, 1.12),
+      new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.25 })
+    );
+    mesh.position.y = 0.50;
+    mesh.visible = false;
+    scene.add(mesh);
+    replayBlockPool.push(mesh);
+  }
+  return replayBlockPool[idx];
+}
+
+// 回放期间隐藏/恢复实时场上物体（能量道具、食物、大便、断尾路障）
+function setLiveFieldItemsVisible(v) {
+  for (const pu of state.powerups) pu.mesh.visible = v;
+  for (const f of state.foods) f.mesh.visible = v;
+  for (const p of state.poops) p.mesh.visible = v;
+  for (const blk of state.severedBlocks) blk.mesh.visible = v;
+}
+
 export function hideReplayPowerups() {
   for (const rp of replayPowerupPool) rp.group.visible = false;
+  for (const m of replayFoodPool) m.visible = false;
+  for (const m of replayPoopPool) m.visible = false;
+  for (const m of replayBlockPool) m.visible = false;
   replayPrevPowerups = [];
-  for (const pu of state.powerups) pu.mesh.visible = true;
+  replayPrevBallPos = null;
+  replayPrevExtraPos = null;
+  setLiveFieldItemsVisible(true);
 }
 
 export function recordReplayFrame() {
   state.replayBuffer.push({
-    b: [ball.x, ball.z, ball.r],
-    eb: extraBall.active ? [extraBall.x, extraBall.z, extraBall.r] : null,
+    b: [ball.x, ball.z, ball.r, ball.y, ball.vy],
+    eb: extraBall.active ? [extraBall.x, extraBall.z, extraBall.r, extraBall.y, extraBall.vy] : null,
     pus: state.powerups.map(p => [p.x, p.z, p.spec.color]),
+    foods: state.foods.map(f => [f.x, f.z, f.value]),
+    poops: state.poops.map(p => [p.x, p.z]),
+    blocks: state.severedBlocks.map(blk => [blk.x, blk.z, blk.ownerId]),
     snakes: state.snakes.map(s => ({
       id: s.id, a: s.alive, x: s.x, z: s.z, d: s.dir,
       pts: s.points.map(p => ({ x: p.x, z: p.z }))
@@ -644,19 +783,56 @@ export function recordReplayFrame() {
   if (state.replayBuffer.length > 150) state.replayBuffer.shift();
 }
 
+// 回放中按相邻帧位移让球真实滚动
+function rollReplayBall(mesh, r, prev, x, z) {
+  if (prev) {
+    const dx = x - prev.x, dz = z - prev.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 1e-4 && d < 6 && r > 1e-3) {
+      _replayAxis.set(dz / d, 0, -dx / d);
+      mesh.rotateOnWorldAxis(_replayAxis, d / r);
+    }
+  }
+  return { x, z };
+}
+
+// 回放中摆放球：含真实飞行高度与贴地阴影
+function placeReplayBall(b, group, mesh, shadow, ring, x, y, z, r) {
+  b.x = x; b.z = z; b.y = y; b.r = r;
+  mesh.visible = true;
+  group.visible = true;
+  group.position.set(x, y, z);
+  group.scale.setScalar(r / BALL_BASE_R);
+  const airH = Math.max(0, y - r);
+  if (shadow) {
+    shadow.position.y = 0.03 - y;
+    shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - airH * 0.055));
+  }
+  if (ring) ring.position.y = 0.08 - y;
+}
+
 export function applyReplayFrame(frame) {
   if (!frame) return;
-  ball.x = frame.b[0]; ball.z = frame.b[1]; ball.r = frame.b[2];
-  ballMesh.visible = true;
-  ballGroup.position.set(ball.x, ball.r, ball.z);
-  ballGroup.scale.setScalar(ball.r / BALL_BASE_R);
+  const rb = frame.b;
+  const bx = rb[0], bz = rb[1], br = rb[2];
+  const by = rb.length > 3 ? rb[3] : br;
+  ball.vy = rb.length > 4 ? rb[4] : 0;
+  placeReplayBall(ball, ballGroup, ballMesh, ball.shadow, ball.ring, bx, by, bz, br);
+  replayPrevBallPos = rollReplayBall(ballMesh, br, replayPrevBallPos, bx, bz);
+
   if (frame.eb) {
-    extraBallMesh.visible = true;
-    extraBallGroup.visible = true;
-    extraBallGroup.position.set(frame.eb[0], frame.eb[2], frame.eb[1]);
+    const eb = frame.eb;
+    const ex = eb[0], ez = eb[1], er = eb[2];
+    const ey = eb.length > 3 ? eb[3] : er;
+    extraBall.vy = eb.length > 4 ? eb[4] : 0;
+    placeReplayBall(extraBall, extraBallGroup, extraBallMesh, extraBall.shadow, null, ex, ey, ez, er);
+    replayPrevExtraPos = rollReplayBall(extraBallMesh, er, replayPrevExtraPos, ex, ez);
   } else {
     extraBallGroup.visible = false;
+    replayPrevExtraPos = null;
   }
+
+  // 能量道具回放
   const framePus = frame.pus || [];
   for (const prev of replayPrevPowerups) {
     const stillThere = framePus.some(p => Math.abs(p[0] - prev[0]) < 0.25 && Math.abs(p[1] - prev[1]) < 0.25);
@@ -683,6 +859,44 @@ export function applyReplayFrame(frame) {
   for (let i = framePus.length; i < replayPowerupPool.length; i++) {
     replayPowerupPool[i].group.visible = false;
   }
+
+  // 食物回放（含被吃掉的消失时机：帧里没有了就不显示）
+  const frameFoods = frame.foods || [];
+  for (let i = 0; i < frameFoods.length; i++) {
+    const [fx, fz, fval] = frameFoods[i];
+    const m = ensureReplayFoodMesh(i);
+    m.visible = true;
+    m.position.set(fx, 0.7 + Math.sin(state.replayCursor * 0.1 + i) * 0.08, fz);
+    const fc = fval === 2 ? 0xfacc15 : 0x4ade80;
+    m.material.color.setHex(fc);
+    m.material.emissive.setHex(fc);
+  }
+  for (let i = frameFoods.length; i < replayFoodPool.length; i++) replayFoodPool[i].visible = false;
+
+  // 大便回放
+  const framePoops = frame.poops || [];
+  for (let i = 0; i < framePoops.length; i++) {
+    const m = ensureReplayPoopMesh(i);
+    m.visible = true;
+    m.position.set(framePoops[i][0], 0, framePoops[i][1]);
+  }
+  for (let i = framePoops.length; i < replayPoopPool.length; i++) replayPoopPool[i].visible = false;
+
+  // 断尾路障回放
+  const frameBlocks = frame.blocks || [];
+  for (let i = 0; i < frameBlocks.length; i++) {
+    const [blx, blz, ownerId] = frameBlocks[i];
+    const m = ensureReplayBlockMesh(i);
+    m.visible = true;
+    m.position.set(blx, 0.50, blz);
+    const owner = state.snakes.find(x => x.id === ownerId);
+    const bcol = owner ? owner.primaryHex : 0xfacc15;
+    m.material.color.setHex(bcol);
+    m.material.emissive.setHex(bcol);
+  }
+  for (let i = frameBlocks.length; i < replayBlockPool.length; i++) replayBlockPool[i].visible = false;
+
+  // 蛇回放
   for (const fs of frame.snakes) {
     const s = state.snakes.find(x => x.id === fs.id);
     if (!s) continue;
@@ -700,13 +914,12 @@ export function applyReplayFrame(frame) {
       s.x = fs.x; s.z = fs.z; s.dir = fs.d;
       s.visualAngle = DIRS[fs.d].angle;
       s.points = fs.pts.map(p => ({ x: p.x, z: p.z }));
-      s.headGroup.position.set(s.x, 0.72, s.z);
+      s.headGroup.position.set(s.x, SNAKE_HEAD_CENTER_Y, s.z);
       s.headGroup.rotation.y = -s.visualAngle;
       s.rebuildContinuousBody();
     }
   }
 }
-
 export function skipReplay() {
   if (!state.replayActive) return;
   state.replayActive = false;
@@ -745,7 +958,9 @@ export function onGoalScored(scoringTeam) {
     state.replayCursor = 0;
     state.replayActive = true;
     const firstFrame = state.replayFrames[0];
-    state.powerups.forEach(p => { p.mesh.visible = false; });
+    replayPrevBallPos = null;
+    replayPrevExtraPos = null;
+    setLiveFieldItemsVisible(false);
     replayPrevPowerups = (firstFrame && firstFrame.pus) ? firstFrame.pus : [];
     state.snakes.forEach(s => {
       const fs0 = firstFrame && firstFrame.snakes.find(x => x.id === s.id);

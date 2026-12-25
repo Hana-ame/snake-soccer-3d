@@ -1,5 +1,5 @@
 // ==================== Three.js 3D 场景、球场皮肤、缩圈围栏与镜头 ====================
-import { FIELD_PRESETS, FIELD_THEMES, GOAL_DEPTH, POST_R, BALL_BASE_R } from './config.js';
+import { FIELD_PRESETS, FIELD_THEMES, GOAL_DEPTH, POST_R, BALL_BASE_R, GOAL_HEIGHT } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 
 // ==================== PROCEDURAL TEXTURES ====================
@@ -213,7 +213,7 @@ export function buildStadium() {
     const gx = sign * state.HALF_W;
     const color = side === 'blue' ? 0x38bdf8 : 0xf43f5e;
     const postMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
-    const goalH = 4.0;
+    const goalH = GOAL_HEIGHT;
 
     [-state.GOAL_HALF_H, state.GOAL_HALF_H].forEach(zPos => {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(POST_R, POST_R, goalH, 14), postMat);
@@ -525,14 +525,20 @@ export function updateCamera(dt, t) {
 ball.meshGroup = ballGroup;
 ball.mesh = ballMesh;
 ball.ring = ballRing;
+ball.shadow = ballShadow;
 extraBall.meshGroup = extraBallGroup;
 extraBall.mesh = extraBallMesh;
 extraBall.ring = extraBallRing;
+extraBall.shadow = extraBallShadow;
 
 hooks.onBallReset = () => {
   ballMesh.visible = true;
+  ballGroup.visible = true;
   ballGroup.position.set(0, BALL_BASE_R, 0);
   ballGroup.scale.set(1, 1, 1);
+  ballShadow.position.y = -BALL_BASE_R + 0.03;
+  ballShadow.scale.setScalar(BALL_BASE_R * 1.12);
+  ballRing.position.y = -BALL_BASE_R + 0.08;
   ballRing.material.opacity = 0;
   ballRing.material.color.setHex(0xf97316);
 };

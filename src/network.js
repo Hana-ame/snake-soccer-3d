@@ -362,7 +362,9 @@ export function broadcastStateToGuest() {
       Math.round(ball.z * 100) / 100,
       Math.round(ball.vx * 100) / 100,
       Math.round(ball.vz * 100) / 100,
-      Math.round(ball.r * 100) / 100
+      Math.round(ball.r * 100) / 100,
+      Math.round(ball.y * 100) / 100,
+      Math.round(ball.vy * 100) / 100
     ],
     snakes: state.snakes.map(s => ({
       id: s.id,
@@ -474,8 +476,15 @@ export function applyGuestSnapshot(st) {
   ball.x = st.ball[0]; ball.z = st.ball[1];
   ball.vx = st.ball[2]; ball.vz = st.ball[3];
   ball.r = st.ball[4];
+  ball.y = st.ball.length > 5 ? st.ball[5] : ball.r;
+  ball.vy = st.ball.length > 6 ? st.ball[6] : 0;
+  if (ball.y < ball.r) ball.y = ball.r;
   ballGroup.scale.setScalar(ball.r / BALL_BASE_R);
-  ballGroup.position.set(ball.x, ball.r, ball.z);
+  ballGroup.position.set(ball.x, ball.y, ball.z);
+  if (ball.shadow) {
+    ball.shadow.position.y = 0.03 - ball.y;
+    ball.shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - Math.max(0, ball.y - ball.r) * 0.055));
+  }
 
   for (const sn of st.snakes) {
     const s = state.snakes.find(x => x.id === sn.id);
