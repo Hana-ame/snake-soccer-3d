@@ -94,39 +94,28 @@ export class SoundFX {
         o.stop(now + i * 0.08 + 0.36);
       });
     } else if (type === 'whistle') {
-      // 终场哨：两短一长三连哨，高频载波 + 快速颤音模拟裁判哨
-      const blows = [
-        { t: 0.00, d: 0.15 },
-        { t: 0.23, d: 0.15 },
-        { t: 0.46, d: 0.72 }
-      ];
-      blows.forEach(({ t, d }) => {
-        const o1 = this.ctx.createOscillator();
-        const o2 = this.ctx.createOscillator();
-        const lfo = this.ctx.createOscillator();
-        const lfoGain = this.ctx.createGain();
-        const g = this.ctx.createGain();
-        o1.type = 'triangle';
-        o2.type = 'sine';
-        o1.frequency.setValueAtTime(2320, now + t);
-        o2.frequency.setValueAtTime(2890, now + t);
-        lfo.type = 'sine';
-        lfo.frequency.setValueAtTime(36, now + t);
-        lfoGain.gain.setValueAtTime(125, now + t);
-        lfo.connect(lfoGain);
-        lfoGain.connect(o1.frequency);
-        lfoGain.connect(o2.frequency);
-        o1.connect(g); o2.connect(g); g.connect(this.ctx.destination);
-        // 哨声峰值从 0.17 降到 0.06：高频双振荡器叠加时 0.17 过于刺耳，降低约 9dB 保留音色但更柔和
-        g.gain.setValueAtTime(0.0001, now + t);
-        g.gain.exponentialRampToValueAtTime(0.06, now + t + 0.018);
-        g.gain.setValueAtTime(0.06, now + t + d - 0.045);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + t + d);
-        o1.start(now + t); o2.start(now + t); lfo.start(now + t);
-        o1.stop(now + t + d + 0.03);
-        o2.stop(now + t + d + 0.03);
-        lfo.stop(now + t + d + 0.03);
-      });
+      // 终场哨：单次柔和短哨，低频正弦 + 轻微颤音，避免高频双振荡器刺耳
+      const t = 0.00;
+      const d = 0.62;
+      const o1 = this.ctx.createOscillator();
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      const g = this.ctx.createGain();
+      o1.type = 'sine';
+      o1.frequency.setValueAtTime(1180, now + t);
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(18, now + t);
+      lfoGain.gain.setValueAtTime(35, now + t);
+      lfo.connect(lfoGain);
+      lfoGain.connect(o1.frequency);
+      o1.connect(g); g.connect(this.ctx.destination);
+      g.gain.setValueAtTime(0.0001, now + t);
+      g.gain.exponentialRampToValueAtTime(0.028, now + t + 0.04);
+      g.gain.setValueAtTime(0.028, now + t + d - 0.16);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + t + d);
+      o1.start(now + t); lfo.start(now + t);
+      o1.stop(now + t + d + 0.03);
+      lfo.stop(now + t + d + 0.03);
     }
   }
 }
