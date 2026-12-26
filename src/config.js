@@ -92,6 +92,11 @@ export const LASER_RESTITUTION = 0.90;        // 缩圈激光护栏的恢复系�
 
 export const MATCH_DURATION = 120;
 
+// 动态进球得分：基础 + 球本次存活期间碾死的蛇数×每蛇加成 + 球存活每满 N 秒加成
+export const GOAL_BASE_POINTS = 5;
+export const GOAL_KILL_BONUS = 2;
+export const GOAL_ALIVE_SECONDS_PER_POINT = 10;
+
 // 60Hz 固定步长物理引擎
 export const SIM_HZ = 60;
 export const FIXED_DT = 1 / SIM_HZ;

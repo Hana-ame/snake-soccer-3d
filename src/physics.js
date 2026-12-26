@@ -6,7 +6,8 @@ import {
   BALL_GRAVITY, BALL_AIR_DRAG, BALL_GROUND_RESTITUTION, BALL_BOUNCE_MIN_VY,
   BALL_SNAKE_FRICTION, BALL_BALL_FRICTION, MAGNUS_COEFF, BALL_SPIN_DECAY, BALL_SPIN_MAX,
   GOAL_HEIGHT, CAGE_HEIGHT, WALL_THICKNESS, NET_THICKNESS, BUMPER_HEIGHT, SNAKE_HEAD_CENTER_Y,
-  BUMPER_RESTITUTION, BLOCK_RESTITUTION, LASER_RESTITUTION
+  BUMPER_RESTITUTION, BLOCK_RESTITUTION, LASER_RESTITUTION,
+  GOAL_BASE_POINTS, GOAL_KILL_BONUS, GOAL_ALIVE_SECONDS_PER_POINT
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -119,6 +120,7 @@ function resetOutOfBoundsBall(b) {
   b.x = 0;
   b.z = (b === extraBall && Math.hypot(ball.x, ball.z) < 3.0) ? (Math.random() < 0.5 ? -3.2 : 3.2) : 0;
   b.y = b.r; b.vy = 0; b.vx = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0; b.idleTimer = 0;
+  b.kills = 0; b.aliveTime = 0; // 重新发球，动态进球分累计清零
   b.mesh.visible = true;
   b.meshGroup.position.set(b.x, b.y, b.z);
   if (b.shadow) { b.shadow.position.y = 0.03 - b.y; b.shadow.scale.setScalar(BALL_BASE_R * 1.12); }
@@ -130,6 +132,8 @@ function resetOutOfBoundsBall(b) {
 
 export function stepSingleBall(b, dt, checkGoal) {
   const themeSpec = FIELD_THEMES[state.fieldTheme] || FIELD_THEMES.classic;
+  // 球存活计时：只在活跃比赛步进时累加（进球回放/暂停阶段不计时）
+  if (checkGoal) b.aliveTime = (b.aliveTime || 0) + dt;
   const targetR = (b === ball && state.giantBallTimer > 0) ? BALL_BASE_R * 1.72 : BALL_BASE_R;
   b.r += (targetR - b.r) * Math.min(1, dt * 8);
   b.meshGroup.scale.setScalar(b.r / BALL_BASE_R);
@@ -285,6 +289,7 @@ export function stepSingleBall(b, dt, checkGoal) {
         b.z = (b === extraBall && Math.hypot(ball.x, ball.z) < 3.0) ? (Math.random() < 0.5 ? -3.2 : 3.2) : 0;
         b.y = b.r; b.vy = 0;
         b.vx = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0; b.idleTimer = 0;
+        b.kills = 0; b.aliveTime = 0;
         b.mesh.visible = true;
         b.meshGroup.position.set(b.x, b.y, b.z);
         if (b.shadow) { b.shadow.position.y = 0.03 - b.y; b.shadow.scale.setScalar(BALL_BASE_R * 1.12); }
@@ -313,9 +318,9 @@ export function stepSingleBall(b, dt, checkGoal) {
   // Goal detection: 球心越过门线、在门框宽度内且低于横梁
   if (checkGoal && Math.abs(b.z) < state.GOAL_HALF_H && b.y < GOAL_HEIGHT) {
     if (b.x < -state.HALF_W) {
-      onGoalScored('red');
+      onGoalScored('red', b);
     } else if (b.x > state.HALF_W) {
-      onGoalScored('blue');
+      onGoalScored('blue', b);
     }
   }
 }
@@ -608,6 +613,8 @@ export function resolveCollisions(dt) {
           ? `${crushedBy.lastKicker.name} 踢球碾死了 ${s.name}!`
           : `${s.name} 被${crushedBy === extraBall ? '金球' : '足球'}碾死!`;
         s.die(`⚽💀 ${kickerStr}`, 'crushes');
+        // 只有真正死亡（未被护盾抵消）才计入这粒球的击杀数，用于动态进球分
+        if (!s.alive) crushedBy.kills = (crushedBy.kills || 0) + 1;
       }
     }
     if (!s.alive) continue;
@@ -729,6 +736,23 @@ export function applyPowerup(snake, spec) {
 }
 
 // ==================== SCORING & FLOW ====================
+// 进球动态得分：基础 GOAL_BASE_POINTS + 本球本次存活期间碾死的蛇数×GOAL_KILL_BONUS
+// + 本球本次存活时间每满 GOAL_ALIVE_SECONDS_PER_POINT 秒 +1（双球各自独立统计，重新发球清零）。
+export function calcGoalPoints(b = ball) {
+  const kills = Math.max(0, Math.floor(b.kills || 0));
+  const alive = Math.max(0, b.aliveTime || 0);
+  const killPts = kills * GOAL_KILL_BONUS;
+  const timePts = Math.floor(alive / GOAL_ALIVE_SECONDS_PER_POINT);
+  return {
+    total: GOAL_BASE_POINTS + killPts + timePts,
+    base: GOAL_BASE_POINTS,
+    kills,
+    killPts,
+    alive,
+    timePts
+  };
+}
+
 export function addScore(team, pts) {
   if (team === 'blue') state.scoreBlue += pts;
   else state.scoreRed += pts;
@@ -736,10 +760,11 @@ export function addScore(team, pts) {
   document.getElementById('score-red').textContent = state.scoreRed;
 }
 
-export function showGoalBanner(scoringTeam) {
+export function showGoalBanner(scoringTeam, goalInfo) {
   sfx.play('goal');
   state.screenShake = 0.65;
   const isBlue = scoringTeam === 'blue';
+  const g = goalInfo || { total: GOAL_BASE_POINTS, base: GOAL_BASE_POINTS, kills: 0, killPts: 0, alive: 0, timePts: 0 };
   spawnParticles(ball.x, 2, ball.z, isBlue ? 0x38bdf8 : 0xf43f5e, 32, 16);
   spawnParticles(ball.x, 2.5, ball.z, 0xfacc15, 22, 14);
 
@@ -750,7 +775,7 @@ export function showGoalBanner(scoringTeam) {
 
   title.textContent = 'GOAL! ⚽🔥';
   title.className = `text-3xl sm:text-5xl font-black tracking-tight ${isBlue ? 'text-sky-300' : 'text-rose-300'}`;
-  sub.textContent = `${isBlue ? '蓝队' : '红队'} 破门得分 +5!`;
+  sub.textContent = `${isBlue ? '蓝队' : '红队'} 破门得分 +${g.total}!（击杀${g.kills} +${g.killPts} · 存活${Math.floor(g.alive)}秒 +${g.timePts}）`;
   card.style.borderColor = isBlue ? 'rgba(56,189,248,0.75)' : 'rgba(244,63,94,0.75)';
   banner.classList.remove('hidden');
   state.gameState = 'goal_pause';
@@ -825,6 +850,8 @@ export function activateDoubleBall(feedMsg) {
   extraBall.r = BALL_BASE_R;
   extraBall.y = BALL_BASE_R;
   extraBall.vy = 0;
+  extraBall.kills = 0;
+  extraBall.aliveTime = 0;
   extraBallMesh.visible = true;
   extraBallGroup.visible = true;
   extraBallGroup.position.set(extraBall.x, extraBall.y, extraBall.z);
@@ -1122,12 +1149,13 @@ export function skipReplay() {
   if (rb) rb.classList.add('hidden');
 }
 
-export function onGoalScored(scoringTeam) {
-  addScore(scoringTeam, 5);
+export function onGoalScored(scoringTeam, scoringBall = ball) {
+  const goalInfo = calcGoalPoints(scoringBall);
+  addScore(scoringTeam, goalInfo.total);
   state.stats.goals++;
-  showGoalBanner(scoringTeam);
-  if (state.controlMode === 'online' && net.role === 'host') broadcastToGuests({ t: 'goal', team: scoringTeam });
-  hooks.addFeed(`⚽ ${scoringTeam === 'blue' ? '蓝队' : '红队'} 进球! +5分`);
+  showGoalBanner(scoringTeam, goalInfo);
+  if (state.controlMode === 'online' && net.role === 'host') broadcastToGuests({ t: 'goal', team: scoringTeam, gi: goalInfo });
+  hooks.addFeed(`⚽ ${scoringTeam === 'blue' ? '蓝队' : '红队'} 进球! +${goalInfo.total}分（击杀${goalInfo.kills}×${GOAL_KILL_BONUS} +${goalInfo.killPts} · 存活${Math.floor(goalInfo.alive)}秒 +${goalInfo.timePts}）`);
 
   if (state.suddenDeath) {
     hooks.addFeed(`🏆 金球绝杀！${scoringTeam === 'blue' ? '蓝队' : '红队'}赢得缩圈加时赛！`);

@@ -11,12 +11,19 @@ function createPitchTexture() {
 
   const stripes = 12;
   const sw = c.width / stripes;
-  if (state.fieldTheme === 'ice') {
+  const isIce = state.fieldTheme === 'ice';
+  if (isIce) {
+    // 深夜冰面：深冰蓝底色，避免强光下过曝成一片白导致蛇/球/食物/场地线全部看不清
     for (let i = 0; i < stripes; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#bae6fd' : '#e0f2fe';
+      ctx.fillStyle = i % 2 === 0 ? '#0d3349' : '#12435e';
       ctx.fillRect(i * sw, 0, sw + 1, c.height);
     }
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    // 冰屑霜点与细划痕（低对比，不抢主体）
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.045)';
+    for (let i = 0; i < 900; i++) {
+      ctx.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2);
+    }
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.22)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 45; i++) {
       const sx = Math.random() * c.width, sy = Math.random() * c.height;
@@ -47,7 +54,7 @@ function createPitchTexture() {
     }
   }
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+  ctx.strokeStyle = isIce ? 'rgba(224, 242, 254, 0.86)' : 'rgba(255,255,255,0.82)';
   ctx.lineWidth = 6;
   const pad = 18;
   ctx.strokeRect(pad, pad, c.width - pad * 2, c.height - pad * 2);
@@ -61,7 +68,7 @@ function createPitchTexture() {
   ctx.arc(c.width / 2, c.height / 2, 85, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = isIce ? '#e0f2fe' : '#ffffff';
   ctx.beginPath();
   ctx.arc(c.width / 2, c.height / 2, 7, 0, Math.PI * 2);
   ctx.fill();
@@ -71,14 +78,15 @@ function createPitchTexture() {
   ctx.strokeRect(pad, (c.height - boxH) / 2, boxW, boxH);
   ctx.strokeRect(c.width - pad - boxW, (c.height - boxH) / 2, boxW, boxH);
 
+  const boxAlpha = isIce ? 0.32 : 0.24;
   const gradBlue = ctx.createLinearGradient(0, 0, 170, 0);
-  gradBlue.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+  gradBlue.addColorStop(0, `rgba(56, 189, 248, ${boxAlpha})`);
   gradBlue.addColorStop(1, 'rgba(56, 189, 248, 0)');
   ctx.fillStyle = gradBlue;
   ctx.fillRect(pad, (c.height - boxH) / 2, boxW, boxH);
 
   const gradRed = ctx.createLinearGradient(c.width, 0, c.width - 170, 0);
-  gradRed.addColorStop(0, 'rgba(244, 63, 94, 0.24)');
+  gradRed.addColorStop(0, `rgba(244, 63, 94, ${boxAlpha})`);
   gradRed.addColorStop(1, 'rgba(244, 63, 94, 0)');
   ctx.fillStyle = gradRed;
   ctx.fillRect(c.width - pad - boxW, (c.height - boxH) / 2, boxW, boxH);

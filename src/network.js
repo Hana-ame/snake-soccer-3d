@@ -438,7 +438,7 @@ export function handleGuestMessage(msg) {
   } else if (msg.t === 'feed') {
     hooks.addFeed(msg.msg);
   } else if (msg.t === 'goal') {
-    hooks.showGoalBanner(msg.team);
+    hooks.showGoalBanner(msg.team, msg.gi);
   } else if (msg.t === 'end') {
     state.scoreBlue = msg.sb; state.scoreRed = msg.sr; state.stats = msg.stats || state.stats;
     hooks.endMatch();

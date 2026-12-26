@@ -99,6 +99,8 @@ export const touchJoy = { active: false, dir: null, dirIdx: null };
 export const ball = {
   x: 0, z: 0, y: BALL_BASE_R, vx: 0, vz: 0, vy: 0, wx: 0, wy: 0, wz: 0, idleTimer: 0, r: BALL_BASE_R,
   lastKicker: null,
+  // 动态进球分：本球本次存活期间碾死的蛇数 / 存活时间（秒），每次重新发球清零
+  kills: 0, aliveTime: 0,
   meshGroup: null, mesh: null, ring: null, shadow: null,
   reset() {
     this.x = 0; this.z = 0; this.y = BALL_BASE_R;
@@ -107,6 +109,8 @@ export const ball = {
     this.idleTimer = 0;
     this.r = BALL_BASE_R;
     this.lastKicker = null;
+    this.kills = 0;
+    this.aliveTime = 0;
     if (hooks.onBallReset) hooks.onBallReset();
   }
 };
@@ -114,11 +118,14 @@ export const ball = {
 export const extraBall = {
   active: false, x: 0, z: 0, y: BALL_BASE_R, vx: 0, vz: 0, vy: 0, wx: 0, wy: 0, wz: 0, idleTimer: 0, r: BALL_BASE_R,
   lastKicker: null,
+  kills: 0, aliveTime: 0,
   meshGroup: null, mesh: null, ring: null, shadow: null,
   deactivate() {
     this.active = false;
     this.vx = 0; this.vz = 0; this.vy = 0; this.wx = 0; this.wy = 0; this.wz = 0; this.idleTimer = 0;
     this.y = BALL_BASE_R;
+    this.kills = 0;
+    this.aliveTime = 0;
     if (this.mesh) this.mesh.visible = true;
     if (this.ring) { this.ring.material.color.setHex(0xfacc15); this.ring.material.opacity = 0.65; }
     if (this.meshGroup) this.meshGroup.visible = false;
