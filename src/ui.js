@@ -477,62 +477,121 @@ window.addEventListener('resize', () => {
 
 // ==================== 4-DIRECTION INPUT HANDLING ====================
 
-// 键盘方向输入状态队列：press（keydown）入队并把该键放到队尾，release（keyup）从队列移除。
-// 当前生效方向 = 队列中从队尾向前扫描到的第一个属于该玩家的方向键（最近按下优先）。
-// 每次 press / release 都重新评估状态并响应；死亡/暂停等不可控状态结束后也会重新响应队列中仍按住的键。
+// 键盘方向输入遵循成熟动作游戏的两层模型：
+// 1) held-key 状态层：维护当前仍按住的方向键（按按下时间从旧到新排列，最近按下优先）。
+//    移动/转向是持续输入，用状态层而不是 keydown 自动重复事件驱动；release 后回退到较早仍按住的键。
+// 2) 短时 press buffer：在不可操作期间（死亡等待复活 / 暂停 / 回放）按下方向键只保留 150ms，
+//    恢复可操作第一帧若没有按住的方向键则消费这次 press；过期丢弃，避免陈旧输入在很久以后突然触发。
+// 多键同时按住使用 last-input priority（最后按下的键优先），与主流格斗/平台游戏一致。
 const KEY_DIR_MAP = { KeyD: 0, KeyS: 1, KeyA: 2, KeyW: 3, ArrowRight: 0, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 3 };
 const P1_WASD_CODES = new Set(['KeyD', 'KeyS', 'KeyA', 'KeyW']);
 const P2_ARROW_CODES = new Set(['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']);
-const dirKeyQueue = [];
+const DIR_INPUT_BUFFER_MS = 150;
+const heldDirCodes = [];
+const pendingDirPresses = []; // { code, at }：最近按下、尚未消费的方向键 press
 
-function noteDirKeyPress(code) {
+function prunePendingDirPresses(now) {
+  while (pendingDirPresses.length > 0 && now - pendingDirPresses[0].at > DIR_INPUT_BUFFER_MS) {
+    pendingDirPresses.shift();
+  }
+}
+
+function noteDirKeyPress(code, now) {
   if (!(code in KEY_DIR_MAP)) return;
-  const i = dirKeyQueue.indexOf(code);
-  if (i >= 0) dirKeyQueue.splice(i, 1);
-  dirKeyQueue.push(code);
+  const i = heldDirCodes.indexOf(code);
+  if (i >= 0) heldDirCodes.splice(i, 1);
+  heldDirCodes.push(code);
+  pendingDirPresses.push({ code, at: now });
+  prunePendingDirPresses(now);
 }
 
 function noteDirKeyRelease(code) {
-  const i = dirKeyQueue.indexOf(code);
-  if (i >= 0) dirKeyQueue.splice(i, 1);
+  const i = heldDirCodes.indexOf(code);
+  if (i >= 0) heldDirCodes.splice(i, 1);
+}
+
+function isP1DirCode(code) {
+  if (P1_WASD_CODES.has(code)) return true;
+  return state.controlMode !== '2p' && P2_ARROW_CODES.has(code);
+}
+
+function isP2DirCode(code) {
+  return P2_ARROW_CODES.has(code);
 }
 
 function getHeldDirForP1() {
-  const allowArrows = state.controlMode !== '2p';
-  for (let i = dirKeyQueue.length - 1; i >= 0; i--) {
-    const code = dirKeyQueue[i];
-    if (P1_WASD_CODES.has(code) || (allowArrows && P2_ARROW_CODES.has(code))) return KEY_DIR_MAP[code];
+  for (let i = heldDirCodes.length - 1; i >= 0; i--) {
+    const code = heldDirCodes[i];
+    if (isP1DirCode(code)) return KEY_DIR_MAP[code];
   }
   return null;
 }
 
 function getHeldDirForP2() {
-  for (let i = dirKeyQueue.length - 1; i >= 0; i--) {
-    if (P2_ARROW_CODES.has(dirKeyQueue[i])) return KEY_DIR_MAP[dirKeyQueue[i]];
+  for (let i = heldDirCodes.length - 1; i >= 0; i--) {
+    const code = heldDirCodes[i];
+    if (isP2DirCode(code)) return KEY_DIR_MAP[code];
   }
   return null;
 }
 
-// 响应队列中的当前按键状态：按键变化（press/release）或从不可控（死亡等待复活 / 暂停 / 进球回放等）
+function getBufferedDirForP1(now) {
+  prunePendingDirPresses(now);
+  for (let i = pendingDirPresses.length - 1; i >= 0; i--) {
+    const code = pendingDirPresses[i].code;
+    if (isP1DirCode(code)) return KEY_DIR_MAP[code];
+  }
+  return null;
+}
+
+function getBufferedDirForP2(now) {
+  prunePendingDirPresses(now);
+  for (let i = pendingDirPresses.length - 1; i >= 0; i--) {
+    const code = pendingDirPresses[i].code;
+    if (isP2DirCode(code)) return KEY_DIR_MAP[code];
+  }
+  return null;
+}
+
+function consumeBufferedDirForP1() {
+  for (let i = pendingDirPresses.length - 1; i >= 0; i--) {
+    if (isP1DirCode(pendingDirPresses[i].code)) pendingDirPresses.splice(i, 1);
+  }
+}
+
+function consumeBufferedDirForP2() {
+  for (let i = pendingDirPresses.length - 1; i >= 0; i--) {
+    if (isP2DirCode(pendingDirPresses[i].code)) pendingDirPresses.splice(i, 1);
+  }
+}
+
+// 响应当前按键状态：按键变化（press/release）或从不可控（死亡等待复活 / 暂停 / 进球回放等）
 // 切回可操作的第一帧，若当前生效方向发生变化，立即把方向交给蛇的操舵请求。
+// 有按住键时以 held-key 为准；否则消费 150ms 内的短时 press buffer。
 // 覆盖本地 1P/2P、联机房主与房客预测。
 let trackedP1Snake = null, p1WasActionable = false, p1AppliedDir = null;
 let trackedP2Snake = null, p2WasActionable = false, p2AppliedDir = null;
 let trackedGuestSnake = null, guestWasActionable = false, guestAppliedDir = null;
 
 export function syncHeldTurnOnRespawn() {
+  const now = performance.now();
+  prunePendingDirPresses(now);
   const activePlay = state.gameState === 'playing' && !(state.controlMode === 'online' && net.paused);
   if (state.controlMode === 'online' && net.role === 'guest') {
     const me = state.snakes.find(s => s.controller === net.myId) || null;
     if (me !== trackedGuestSnake) { trackedGuestSnake = me; guestWasActionable = false; guestAppliedDir = null; }
     const actionable = activePlay && !!(me && me.alive);
     const heldDir = actionable ? getHeldDirForP1() : null;
-    if (actionable && heldDir !== null && (heldDir !== guestAppliedDir || !guestWasActionable)) {
-      triggerLocalTurn(heldDir);
-      guestAppliedDir = heldDir;
-    } else if (heldDir === null) {
+    const bufferedDir = actionable && heldDir === null ? getBufferedDirForP1(now) : null;
+    const intentDir = heldDir !== null ? heldDir : bufferedDir;
+    if (actionable && intentDir !== null && (intentDir !== guestAppliedDir || !guestWasActionable)) {
+      triggerLocalTurn(intentDir);
+      guestAppliedDir = intentDir;
+      consumeBufferedDirForP1();
+    } else if (intentDir === null) {
       guestAppliedDir = null;
     }
+    if (actionable && heldDir !== null) consumeBufferedDirForP1();
     guestWasActionable = actionable;
     return;
   }
@@ -544,19 +603,27 @@ export function syncHeldTurnOnRespawn() {
   const p1Actionable = activePlay && !!(p1 && p1.alive);
   const p2Actionable = activePlay && !!(p2 && p2.alive);
   const p1HeldDir = p1Actionable ? getHeldDirForP1() : null;
-  if (p1Actionable && p1HeldDir !== null && (p1HeldDir !== p1AppliedDir || !p1WasActionable)) {
-    triggerLocalTurn(p1HeldDir);
-    p1AppliedDir = p1HeldDir;
-  } else if (p1HeldDir === null) {
+  const p1BufferedDir = p1Actionable && p1HeldDir === null ? getBufferedDirForP1(now) : null;
+  const p1IntentDir = p1HeldDir !== null ? p1HeldDir : p1BufferedDir;
+  if (p1Actionable && p1IntentDir !== null && (p1IntentDir !== p1AppliedDir || !p1WasActionable)) {
+    triggerLocalTurn(p1IntentDir);
+    p1AppliedDir = p1IntentDir;
+    consumeBufferedDirForP1();
+  } else if (p1IntentDir === null) {
     p1AppliedDir = null;
   }
+  if (p1Actionable && p1HeldDir !== null) consumeBufferedDirForP1();
   const p2HeldDir = p2Actionable ? getHeldDirForP2() : null;
-  if (p2Actionable && p2HeldDir !== null && (p2HeldDir !== p2AppliedDir || !p2WasActionable)) {
-    if (p2) p2.requestTurn(p2HeldDir, true);
-    p2AppliedDir = p2HeldDir;
-  } else if (p2HeldDir === null) {
+  const p2BufferedDir = p2Actionable && p2HeldDir === null ? getBufferedDirForP2(now) : null;
+  const p2IntentDir = p2HeldDir !== null ? p2HeldDir : p2BufferedDir;
+  if (p2Actionable && p2IntentDir !== null && (p2IntentDir !== p2AppliedDir || !p2WasActionable)) {
+    if (p2) p2.requestTurn(p2IntentDir, true);
+    p2AppliedDir = p2IntentDir;
+    consumeBufferedDirForP2();
+  } else if (p2IntentDir === null) {
     p2AppliedDir = null;
   }
+  if (p2Actionable && p2HeldDir !== null) consumeBufferedDirForP2();
   p1WasActionable = p1Actionable;
   p2WasActionable = p2Actionable;
 }
@@ -574,7 +641,7 @@ window.addEventListener('keydown', e => {
   if (typingInField) return;
   const wasDown = !!keys[e.code];
   keys[e.code] = true;
-  if (!wasDown) noteDirKeyPress(e.code);
+  if (!wasDown && !e.repeat) noteDirKeyPress(e.code, performance.now());
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     if (state.gameState === 'playing') e.preventDefault();
   }
@@ -622,6 +689,22 @@ window.addEventListener('keyup', e => {
   noteDirKeyRelease(e.code);
   syncHeldTurnOnRespawn();
   updateBoostKeys();
+});
+
+// 窗口失焦 / 页面不可见时清空键盘按住状态与短时缓冲（浏览器此时不会补发 keyup，
+// 不清理会导致方向键或加速键卡住；成熟游戏输入层都会在 focus loss 时 reset）。
+function clearKeyboardInputState() {
+  for (const code of Object.keys(keys)) keys[code] = false;
+  heldDirCodes.length = 0;
+  pendingDirPresses.length = 0;
+  p1AppliedDir = null;
+  p2AppliedDir = null;
+  guestAppliedDir = null;
+  updateBoostKeys();
+}
+window.addEventListener('blur', clearKeyboardInputState);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearKeyboardInputState();
 });
 
 function updateBoostKeys() {
