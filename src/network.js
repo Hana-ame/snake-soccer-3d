@@ -30,6 +30,7 @@ export function destroyPeer() {
     try { net.guestConns[pid].conn.close(); } catch (_) {}
   }
   net.guestConns = {};
+  resetNetHealth();
   if (net.peer) { try { net.peer.destroy(); } catch (_) {} net.peer = null; }
   net.role = null;
   net.connected = false;
@@ -43,6 +44,250 @@ export function genRoomCode() {
   let out = '';
   for (let i = 0; i < 5; i++) out += chars[Math.floor(Math.random() * chars.length)];
   return out;
+}
+
+// ==================== 联机网络波动检测：暂停比赛、等待玩家、恢复后继续 ====================
+// 房主权威模拟；网络差时不再让房客端凭外推继续跑（会不停瞬移），而是冻结并等待网络恢复。
+export const NET_STALL_MS = 350;          // 超过该时间没收到玩家 ack/消息 → 判定断流
+export const NET_BAD_RTT_MS = 400;        // 平滑 RTT 超过该阈值 → 判定网络不佳
+export const NET_HEALTHY_RTT_MS = 280;    // 恢复要求 RTT 回到该阈值以下
+export const NET_RESUME_STABLE_MS = 600;  // 健康状态需保持该时长才恢复比赛（防抖）
+export const NET_ACK_EVERY = 4;           // 房客每收到 4 个快照回传 1 次 ack（约 15Hz）
+export const NET_LEAVE_HINT_AFTER_MS = 5000; // 等待超过该时长显示离开提示与离开按钮
+
+function formatWaitSeconds(sec) {
+  if (sec < 60) return `${sec} 秒`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m} 分 ${String(s).padStart(2, '0')} 秒`;
+}
+
+function syncNetPauseUI() {
+  const el = document.getElementById('net-pause-overlay');
+  if (!el) return;
+  const activeGame = state.gameState === 'playing' || state.gameState === 'goal_pause';
+  const active = state.controlMode === 'online' && net.paused && activeGame;
+  el.classList.toggle('show', active);
+  if (!active) return;
+  const now = performance.now();
+  if (!net.pauseStartedAt) net.pauseStartedAt = now;
+  const waitedMs = Math.max(0, now - net.pauseStartedAt);
+  const sec = Math.floor(waitedMs / 1000);
+  const title = document.getElementById('net-pause-title');
+  const sub = document.getElementById('net-pause-sub');
+  const wait = document.getElementById('net-pause-wait');
+  const hint = document.getElementById('net-pause-hint');
+  const leaveBtn = document.getElementById('btn-net-leave');
+  if (title) title.textContent = '⏸ 网络波动 · 比赛已暂停';
+  if (sub) sub.textContent = net.pauseReason || '正在等待玩家网络恢复…';
+  if (wait && sec !== net.pauseShownSec) {
+    net.pauseShownSec = sec;
+    wait.textContent = `已等待 ${formatWaitSeconds(sec)}`;
+  }
+  const showLeave = waitedMs >= NET_LEAVE_HINT_AFTER_MS;
+  if (hint) {
+    hint.classList.toggle('hidden', !showLeave);
+    if (showLeave) {
+      hint.textContent = net.role === 'host'
+        ? '等待较久：可结束联机回到主菜单；离开玩家的蛇将由 AI 接管。'
+        : '等待较久：可离开房间回到主菜单；离开后你的蛇将由 AI 接管。';
+    }
+  }
+  if (leaveBtn) {
+    leaveBtn.classList.toggle('hidden', !showLeave);
+    if (showLeave) leaveBtn.textContent = net.role === 'host' ? '结束联机' : '离开房间';
+  }
+}
+
+// 新开比赛 / 销毁连接时清零网络健康状态与暂停 UI
+export function resetNetHealth() {
+  const now = performance.now();
+  net.paused = false;
+  net.pauseReason = '';
+  net.pauseStartedAt = 0;
+  net.pauseShownSec = -1;
+  net.snapshotSeq = 0;
+  net.sentSnapshots = {};
+  net.lastStateAt = now;
+  net.hostNetPaused = false;
+  net.hostPauseReason = '';
+  net.localStallPause = false;
+  net.guestStableSince = 0;
+  net.resumeStableSince = 0;
+  net.lastPauseBroadcastAt = 0;
+  net.lastAckSentSeq = -1;
+  for (const pid of Object.keys(net.guestConns)) {
+    const g = net.guestConns[pid];
+    g.boost = false;
+    g.lastHeardAt = now;
+    g.lastAckAt = now;
+    g.rttEma = 0;
+  }
+  state.simAccumulator = 0;
+  state.simLastTime = now;
+  syncNetPauseUI();
+}
+
+function setNetPausedHost(paused, reason = '') {
+  if (net.paused === paused && net.pauseReason === (paused ? reason : '')) {
+    syncNetPauseUI();
+    return;
+  }
+  const now = performance.now();
+  net.paused = paused;
+  net.pauseReason = paused ? reason : '';
+  if (paused) {
+    net.pauseStartedAt = now;
+    net.pauseShownSec = -1;
+    for (const pid of Object.keys(net.guestConns)) net.guestConns[pid].boost = false;
+    net.syncAccum = 0;
+    net.lastPauseBroadcastAt = now;
+    broadcastToGuests({ t: 'netpause', on: 1, reason: net.pauseReason });
+    broadcastStateToGuest();
+  } else {
+    net.pauseStartedAt = 0;
+    net.pauseShownSec = -1;
+    net.resumeStableSince = 0;
+    net.syncAccum = 0;
+    broadcastToGuests({ t: 'netresume' });
+    broadcastStateToGuest();
+  }
+  state.simLastTime = now;
+  state.simAccumulator = 0;
+  state.hudAccum = 0;
+  syncNetPauseUI();
+}
+
+function updateHostNetHealth(now) {
+  const activeGame = state.gameState === 'playing' || state.gameState === 'goal_pause';
+  if (!activeGame) {
+    if (net.paused) { net.paused = false; net.pauseReason = ''; net.pauseStartedAt = 0; net.pauseShownSec = -1; }
+    net.resumeStableSince = 0;
+    syncNetPauseUI();
+    return;
+  }
+  const entries = Object.entries(net.guestConns).filter(([, g]) => g.open);
+  if (entries.length === 0) {
+    if (net.paused) { net.paused = false; net.pauseReason = ''; net.pauseStartedAt = 0; net.pauseShownSec = -1; }
+    net.resumeStableSince = 0;
+    state.simLastTime = performance.now();
+    state.simAccumulator = 0;
+    syncNetPauseUI();
+    return;
+  }
+  const badNames = [];
+  let anyBad = false;
+  for (const [pid, g] of entries) {
+    const silentFor = now - (g.lastHeardAt || 0);
+    const ackSilent = now - (g.lastAckAt || 0);
+    const rttBad = (g.rttEma || 0) > NET_BAD_RTT_MS;
+    if (silentFor > NET_STALL_MS || ackSilent > NET_STALL_MS || rttBad) {
+      anyBad = true;
+      const p = net.lobbyPlayers.find(x => x.id === pid);
+      const nm = (p && p.name) || '玩家';
+      if (!badNames.includes(nm)) badNames.push(nm);
+    }
+  }
+  if (!net.paused) {
+    if (anyBad) {
+      net.resumeStableSince = 0;
+      setNetPausedHost(true, `正在等待玩家网络恢复：${badNames.join('、')}`);
+    } else {
+      syncNetPauseUI();
+    }
+    return;
+  }
+  // 暂停等待期间每 250ms 重发 netpause（快照本身也带 np/npr，丢包也能恢复）
+  if (now - (net.lastPauseBroadcastAt || 0) >= 250) {
+    broadcastToGuests({ t: 'netpause', on: 1, reason: net.pauseReason });
+    net.lastPauseBroadcastAt = now;
+  }
+  let allHealthy = true;
+  for (const [, g] of entries) {
+    const silentFor = now - (g.lastHeardAt || 0);
+    const ackSilent = now - (g.lastAckAt || 0);
+    if (silentFor > NET_STALL_MS || ackSilent > NET_STALL_MS) allHealthy = false;
+    if ((g.rttEma || 0) > NET_HEALTHY_RTT_MS) allHealthy = false;
+  }
+  if (allHealthy) {
+    if (!net.resumeStableSince) net.resumeStableSince = now;
+    if (now - net.resumeStableSince >= NET_RESUME_STABLE_MS) {
+      net.resumeStableSince = 0;
+      setNetPausedHost(false);
+      return;
+    }
+  } else {
+    net.resumeStableSince = 0;
+    if (badNames.length) {
+      const reason = `正在等待玩家网络恢复：${badNames.join('、')}`;
+      if (reason !== net.pauseReason) {
+        net.pauseReason = reason;
+        syncNetPauseUI();
+      }
+    }
+  }
+  syncNetPauseUI();
+}
+
+function updateGuestPauseState(now) {
+  const activeGame = state.gameState === 'playing' || state.gameState === 'goal_pause';
+  if (!activeGame) {
+    net.paused = false;
+    net.pauseReason = '';
+    net.pauseStartedAt = 0;
+    net.pauseShownSec = -1;
+    net.localStallPause = false;
+    net.guestStableSince = 0;
+    syncNetPauseUI();
+    return;
+  }
+  // 本地断流检测：一段时间收不到房主快照 → 冻结并等待；恢复快照后需稳定一小段才解除，避免来回抖动
+  const staleFor = now - (net.lastStateAt || 0);
+  if (net.localStallPause) {
+    if (staleFor <= NET_STALL_MS) {
+      if (!net.guestStableSince) net.guestStableSince = now;
+      if (now - net.guestStableSince >= NET_RESUME_STABLE_MS) {
+        net.localStallPause = false;
+        net.guestStableSince = 0;
+      }
+    } else {
+      net.guestStableSince = 0;
+    }
+  } else if (staleFor > NET_STALL_MS) {
+    net.localStallPause = true;
+    net.guestStableSince = 0;
+  }
+  const shouldPause = net.hostNetPaused || net.localStallPause;
+  const reason = net.hostNetPaused
+    ? (net.hostPauseReason || '正在等待玩家网络恢复…')
+    : (net.localStallPause ? '网络波动，已暂停等待与房主重新同步…' : '');
+  if (net.paused !== shouldPause || net.pauseReason !== reason) {
+    if (shouldPause && !net.paused) {
+      net.pauseStartedAt = now;
+      net.pauseShownSec = -1;
+    } else if (!shouldPause) {
+      net.pauseStartedAt = 0;
+      net.pauseShownSec = -1;
+    }
+    net.paused = shouldPause;
+    net.pauseReason = shouldPause ? reason : '';
+    state.simLastTime = now;
+    state.simAccumulator = 0;
+    state.hudAccum = 0;
+  }
+  syncNetPauseUI();
+}
+
+// 每帧由主循环调用：在线模式下维护房主/房客的暂停等待状态
+export function updateNetHealth(now = performance.now()) {
+  if (state.controlMode !== 'online') {
+    if (net.paused) { net.paused = false; net.pauseReason = ''; net.pauseStartedAt = 0; net.pauseShownSec = -1; }
+    syncNetPauseUI();
+    return;
+  }
+  if (net.role === 'host') updateHostNetHealth(now);
+  else if (net.role === 'guest') updateGuestPauseState(now);
+  else syncNetPauseUI();
 }
 
 export function sendToHost(data) {
@@ -229,9 +474,20 @@ export function hostCreateRoom() {
 
     net.peer.on('connection', conn => {
       const pid = 'g_' + Math.random().toString(36).slice(2, 7);
-      net.guestConns[pid] = { conn, boost: false };
+      const nowOpen = performance.now();
+      net.guestConns[pid] = {
+        conn, boost: false, open: false,
+        lastHeardAt: nowOpen, lastAckAt: nowOpen, rttEma: 0
+      };
 
       conn.on('open', () => {
+        const g = net.guestConns[pid];
+        if (g) {
+          const t = performance.now();
+          g.open = true;
+          g.lastHeardAt = t;
+          g.lastAckAt = t;
+        }
         const bCount = net.lobbyPlayers.filter(x => x.team === 'blue').length;
         const rCount = net.lobbyPlayers.filter(x => x.team === 'red').length;
         let autoTeam = rCount <= bCount ? 'red' : 'blue';
@@ -323,6 +579,22 @@ export function guestJoinRoom() {
 
 export function handleHostMessage(pid, msg) {
   if (!msg || !msg.t) return;
+  const g = net.guestConns[pid];
+  if (g) {
+    const now = performance.now();
+    g.lastHeardAt = now;
+    if (msg.t === 'ack') {
+      g.lastAckAt = now;
+      const sentAt = net.sentSnapshots[msg.sq];
+      if (sentAt !== undefined) {
+        const rtt = Math.max(0, now - sentAt);
+        g.rttEma = g.rttEma > 0 ? g.rttEma * 0.7 + rtt * 0.3 : rtt;
+      }
+      return;
+    }
+  }
+  // 网络波动暂停期间不执行房客操作输入（仅继续处理 ack / 大厅 / 表情等）
+  if (net.paused && (msg.t === 'turn' || msg.t === 'sever' || msg.t === 'boost')) return;
   if (msg.t === 'join') {
     const p = net.lobbyPlayers.find(x => x.id === pid);
     if (p && msg.name) p.name = String(msg.name).slice(0, 10);
@@ -348,8 +620,18 @@ export function handleHostMessage(pid, msg) {
 
 export function broadcastStateToGuest() {
   if (net.role !== 'host' || Object.keys(net.guestConns).length === 0) return;
+  const seq = ++net.snapshotSeq;
+  net.sentSnapshots[seq] = performance.now();
+  if (seq % 30 === 0) {
+    for (const k of Object.keys(net.sentSnapshots)) {
+      if (Number(k) < seq - 90) delete net.sentSnapshots[k];
+    }
+  }
   broadcastToGuests({
     t: 'state',
+    sq: seq,
+    np: net.paused ? 1 : 0,
+    npr: net.paused ? net.pauseReason : '',
     gs: state.gameState,
     time: Math.round(state.timeLeft * 10) / 10,
     sb: state.scoreBlue,
@@ -444,6 +726,14 @@ export function handleGuestMessage(msg) {
     hooks.endMatch();
   } else if (msg.t === 'state') {
     applyGuestSnapshot(msg);
+  } else if (msg.t === 'netpause') {
+    net.hostNetPaused = !!msg.on;
+    net.hostPauseReason = msg.on ? (msg.reason || '正在等待玩家网络恢复…') : '';
+    updateGuestPauseState(performance.now());
+  } else if (msg.t === 'netresume') {
+    net.hostNetPaused = false;
+    net.hostPauseReason = '';
+    updateGuestPauseState(performance.now());
   }
 }
 
@@ -481,14 +771,24 @@ export function startGuestMatch() {
   if (fw) fw.classList.remove('show');
   state.endSequence = null;
   document.getElementById('event-feed').innerHTML = '';
+  resetNetHealth();
 
   state.gameState = 'playing';
   hooks.addFeed(`🌐 联机开战！你是${myTeamLabel}！`);
 }
 
 export function applyGuestSnapshot(st) {
-  const wasGoalPause = state.gameState === 'goal_pause';
   if (state.gameState === 'menu' && st.gs === 'playing') startGuestMatch();
+  net.lastStateAt = performance.now();
+  if (typeof st.np !== 'undefined') {
+    net.hostNetPaused = !!st.np;
+    net.hostPauseReason = st.np ? (st.npr || '正在等待玩家网络恢复…') : '';
+  }
+  if (typeof st.sq === 'number' && (net.lastAckSentSeq < 0 || st.sq - net.lastAckSentSeq >= NET_ACK_EVERY)) {
+    net.lastAckSentSeq = st.sq;
+    sendToHost({ t: 'ack', sq: st.sq });
+  }
+  const wasGoalPause = state.gameState === 'goal_pause';
   if (st.gs === 'playing' && state.gameState === 'goal_pause') {
     document.getElementById('center-banner').classList.add('hidden');
     state.gameState = 'playing';
@@ -675,5 +975,6 @@ export function applyGuestSnapshot(st) {
   }
 
   hooks.updateHUD();
+  updateGuestPauseState(performance.now());
 }
 

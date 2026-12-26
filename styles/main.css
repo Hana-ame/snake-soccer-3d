@@ -36,6 +36,96 @@
       100% { transform: scale(1) translateY(0); opacity: 1; }
     }
 
+    /* ---- 联机网络波动：暂停等待玩家（冻结模拟/外推，不瞬移） ---- */
+    #net-pause-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 36;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 45%, rgba(2, 6, 23, 0.30) 0%, rgba(2, 6, 23, 0.56) 70%);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+    #net-pause-overlay.show { display: flex; }
+    .net-pause-card {
+      pointer-events: auto;
+      min-width: min(320px, 86vw);
+      max-width: min(460px, 92vw);
+      padding: 1.15rem 1.5rem 1.2rem;
+      border-radius: 26px;
+      text-align: center;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 34px rgba(56, 189, 248, 0.12);
+      animation: netPausePop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes netPausePop {
+      0% { transform: scale(0.92) translateY(10px); opacity: 0; }
+      100% { transform: scale(1) translateY(0); opacity: 1; }
+    }
+    .net-pause-spinner {
+      width: 38px;
+      height: 38px;
+      margin: 0 auto 0.55rem;
+      border-radius: 50%;
+      border: 4px solid rgba(148, 163, 184, 0.28);
+      border-top-color: #38bdf8;
+      animation: netPauseSpin 0.85s linear infinite;
+    }
+    @keyframes netPauseSpin {
+      to { transform: rotate(360deg); }
+    }
+    .net-pause-title {
+      font-size: clamp(17px, 3.6vmin, 24px);
+      font-weight: 900;
+      color: #e0f2fe;
+      letter-spacing: 0.01em;
+      text-shadow: 0 2px 12px rgba(14, 165, 233, 0.35);
+    }
+    .net-pause-sub {
+      margin-top: 0.3rem;
+      font-size: clamp(12px, 2.2vmin, 15px);
+      font-weight: 700;
+      color: rgba(226, 232, 240, 0.92);
+      line-height: 1.35;
+    }
+    .net-pause-wait {
+      margin-top: 0.55rem;
+      font-size: clamp(12px, 2.1vmin, 15px);
+      font-weight: 900;
+      color: #fde68a;
+      font-variant-numeric: tabular-nums;
+    }
+    .net-pause-hint {
+      margin-top: 0.45rem;
+      font-size: clamp(11px, 1.9vmin, 13px);
+      font-weight: 600;
+      color: rgba(203, 213, 225, 0.9);
+      line-height: 1.4;
+    }
+    .net-pause-leave {
+      margin-top: 0.75rem;
+      padding: 0.5rem 1.1rem;
+      border-radius: 9999px;
+      border: 1px solid rgba(252, 165, 165, 0.55);
+      background: rgba(239, 68, 68, 0.24);
+      color: #fecaca;
+      font-size: clamp(12px, 2vmin, 14px);
+      font-weight: 800;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .net-pause-leave:hover { background: rgba(239, 68, 68, 0.4); transform: translateY(-1px); }
+    .net-pause-leave:active { transform: translateY(0) scale(0.97); }
+    html.phone .net-pause-card { padding: 0.75rem 1rem 0.8rem; border-radius: 20px; }
+    html.phone .net-pause-spinner { width: 28px; height: 28px; border-width: 3px; margin-bottom: 0.35rem; }
+    html.phone .net-pause-title { font-size: clamp(14px, 3.4vmin, 20px); }
+    html.phone .net-pause-sub, html.phone .net-pause-wait { font-size: clamp(10px, 2.1vmin, 13px); }
+    html.phone .net-pause-hint { font-size: clamp(9px, 1.8vmin, 12px); }
+    html.phone .net-pause-leave { margin-top: 0.5rem; padding: 0.38rem 0.9rem; font-size: clamp(11px, 2vmin, 13px); }
+
     /* ---- 终场哨响收尾动画（蛇定身、球继续按物理滚动） ---- */
     #final-whistle {
       position: fixed;

@@ -139,6 +139,18 @@
     </div>
   </div>
 
+  <!-- Online Network Pause / Waiting Overlay -->
+  <div id="net-pause-overlay" aria-live="polite">
+    <div class="net-pause-card glass">
+      <div class="net-pause-spinner" aria-hidden="true"></div>
+      <div id="net-pause-title" class="net-pause-title">⏸ 网络波动 · 比赛已暂停</div>
+      <div id="net-pause-sub" class="net-pause-sub">正在等待玩家网络恢复…</div>
+      <div id="net-pause-wait" class="net-pause-wait">已等待 0 秒</div>
+      <div id="net-pause-hint" class="net-pause-hint hidden"></div>
+      <button id="btn-net-leave" class="net-pause-leave hidden" type="button">离开房间</button>
+    </div>
+  </div>
+
   <!-- Final Whistle Ending Sequence -->
   <div id="final-whistle" aria-hidden="true">
     <div id="final-whistle-flash"></div>

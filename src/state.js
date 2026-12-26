@@ -90,7 +90,22 @@ export const net = {
   myId: 'host',
   lobbyPlayers: [],   // [{ id, name, team: 'blue'|'red', isHost, ready }]
   connected: false,
-  syncAccum: 0
+  syncAccum: 0,
+  // 联机网络波动暂停（房主权威检测 + 房客本地断流检测）
+  paused: false,
+  pauseReason: '',
+  pauseStartedAt: 0,
+  pauseShownSec: -1,
+  snapshotSeq: 0,
+  sentSnapshots: {},
+  lastStateAt: 0,
+  hostNetPaused: false,
+  hostPauseReason: '',
+  localStallPause: false,
+  guestStableSince: 0,
+  resumeStableSince: 0,
+  lastPauseBroadcastAt: 0,
+  lastAckSentSeq: -1
 };
 
 export const keys = {};

@@ -15,7 +15,7 @@ import {
   stepBallPhysics, resolveCollisions, activateDoubleBall, triggerChaosEvent,
   hideReplayPowerups, recordReplayFrame, applyReplayFrame, updateEmotes
 } from './physics.js';
-import { broadcastToGuests, broadcastStateToGuest } from './network.js';
+import { broadcastToGuests, broadcastStateToGuest, updateNetHealth, resetNetHealth } from './network.js';
 import { initUI, addFeed, updateHUD } from './ui.js';
 import { initPWA } from './pwa.js';
 import { initMobile } from './mobile.js';
@@ -26,6 +26,7 @@ export const END_WHISTLE_DURATION = 2.35;
 export function startMatch() {
   if (state.controlMode === 'online') {
     if (net.role !== 'host') return;
+    resetNetHealth();
     broadcastToGuests({ t: 'start', teamSize: state.teamSize, fieldSizeKey: state.fieldSizeKey, fieldTheme: state.fieldTheme, players: net.lobbyPlayers });
     document.getElementById('lobby-overlay').classList.add('hidden');
     document.getElementById('lobby-overlay').classList.remove('flex');
@@ -175,6 +176,8 @@ export function endMatch() {
 // ==================== 60Hz FIXED-TIMESTEP INTERNAL SIMULATION + RENDER LOOP ====================
 
 export function stepSimulation(fixedDt) {
+  if (state.controlMode === 'online' && net.paused
+      && (state.gameState === 'playing' || state.gameState === 'goal_pause')) return;
   if (state.gameState === 'playing') {
     if (state.controlMode === 'online' && net.role === 'guest') return;
     if (!state.suddenDeath) {
@@ -295,7 +298,24 @@ export function stepSimulation(fixedDt) {
 
 export function pumpSimulation() {
   const now = performance.now();
+  updateNetHealth(now);
   if (state.gameState !== 'playing' && state.gameState !== 'goal_pause' && state.gameState !== 'ending') {
+    state.simLastTime = now;
+    state.simAccumulator = 0;
+    return;
+  }
+  if (state.controlMode === 'online' && net.paused
+      && (state.gameState === 'playing' || state.gameState === 'goal_pause')) {
+    // 网络波动暂停：冻结所有模拟与房客外推，等待网络恢复；
+    // 房主继续以 20Hz 发送冻结快照（np=1），房客回 ack 以便房主测量 RTT/恢复。
+    const rawElapsed = Math.min(0.05, Math.max(0, (now - state.simLastTime) / 1000));
+    if (net.role === 'host' && net.connected) {
+      net.syncAccum += rawElapsed;
+      if (net.syncAccum >= 0.05) {
+        net.syncAccum = 0;
+        broadcastStateToGuest();
+      }
+    }
     state.simLastTime = now;
     state.simAccumulator = 0;
     return;
@@ -430,8 +450,9 @@ export function animate(now) {
 
   // Drain any remaining 60Hz simulation ticks right before rendering
   pumpSimulation();
+  const netFrozen = state.controlMode === 'online' && net.paused;
 
-  if (state.gameState === 'playing' && state.controlMode === 'online' && net.role === 'guest') {
+  if (state.gameState === 'playing' && state.controlMode === 'online' && net.role === 'guest' && !netFrozen) {
     // Guest client: smooth visual extrapolation between 60Hz host snapshots
     extrapolateGuestBall(ball, ballMesh, ballGroup, ball.shadow, ball.ring, dt);
     if (extraBall.active) extrapolateGuestBall(extraBall, extraBallMesh, extraBallGroup, extraBall.shadow, extraBall.ring, dt);
@@ -469,7 +490,7 @@ export function animate(now) {
         state.powerups[i].shadow.scale.setScalar(1.18 - (state.powerups[i].mesh.position.y - 0.9) * 0.35);
       }
     }
-  } else if (state.gameState === 'playing') {
+  } else if (state.gameState === 'playing' && !netFrozen) {
     // Rebuild 3D tube meshes once per rendered frame (decoupled from 60Hz physics)
     state.snakes.forEach(s => { if (s.alive) s.rebuildContinuousBody(); });
 
@@ -503,7 +524,7 @@ export function animate(now) {
       updateHUD();
     }
   } else if (state.gameState === 'goal_pause') {
-    if (state.controlMode === 'online' && net.role === 'guest') {
+    if (state.controlMode === 'online' && net.role === 'guest' && !netFrozen) {
       // 进球暂停/回放阶段同样用完整物理外推（重力、落地反弹、贴地阴影/光环、三维自转、金球）
       extrapolateGuestBall(ball, ballMesh, ballGroup, ball.shadow, ball.ring, dt);
       updateGuestBallRing(ball);
@@ -516,7 +537,7 @@ export function animate(now) {
 
   // Animate local player glowing halo pulse & overhead arrow bobbing
   // 终场哨响收尾时蛇全部定身，连光环/箭头也保持静止，只让球继续动。
-  if (state.gameState !== 'ending') {
+  if (state.gameState !== 'ending' && !netFrozen) {
     for (const s of state.snakes) {
       if (!s.alive) continue;
       if (s.playerHalo) {
@@ -530,19 +551,20 @@ export function animate(now) {
     }
   }
 
-  for (const bmp of state.bumpers) {
-    if (bmp.flash > 0) {
-      bmp.flash = Math.max(0, bmp.flash - dt);
-      const sc = 1 + bmp.flash * 0.9;
-      bmp.mesh.scale.set(sc, 1, sc);
-    } else {
-      bmp.mesh.scale.set(1, 1, 1);
+  if (!netFrozen) {
+    for (const bmp of state.bumpers) {
+      if (bmp.flash > 0) {
+        bmp.flash = Math.max(0, bmp.flash - dt);
+        const sc = 1 + bmp.flash * 0.9;
+        bmp.mesh.scale.set(sc, 1, sc);
+      } else {
+        bmp.mesh.scale.set(1, 1, 1);
+      }
     }
+    updateParticles(dt * (state.replayActive ? 0.4 : 1));
+    updateEmotes(dt);
   }
-
-  updateParticles(dt * (state.replayActive ? 0.4 : 1));
   updateCamera(dt, elapsed);
-  updateEmotes(dt);
   renderer.render(scene, camera);
 }
 

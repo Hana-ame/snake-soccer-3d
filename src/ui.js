@@ -260,6 +260,24 @@ const backToMenu = () => {
 document.getElementById('btn-back-menu').addEventListener('click', backToMenu);
 document.getElementById('btn-gameover-menu').addEventListener('click', backToMenu);
 
+// 网络波动等待过久时的“离开房间/结束联机”按钮：主动离开后房主端会把该玩家的蛇交给 AI 接管
+const btnNetLeave = document.getElementById('btn-net-leave');
+if (btnNetLeave) {
+  btnNetLeave.addEventListener('click', () => {
+    if (state.controlMode !== 'online') return;
+    if (net.role === 'guest') {
+      try { if (net.hostConn) net.hostConn.close(); } catch (_) {}
+      net.connected = false;
+      leaveLobbyToMenu();
+      backToMenu();
+    } else if (net.role === 'host') {
+      broadcastToGuests({ t: 'feed', msg: '🔌 房主已结束联机，本局结束' });
+      leaveLobbyToMenu();
+      backToMenu();
+    }
+  });
+}
+
 document.getElementById('btn-mute').addEventListener('click', e => {
   sfx.init();
   sfx.muted = !sfx.muted;
@@ -506,6 +524,7 @@ window.addEventListener('keyup', e => {
 
 function updateBoostKeys() {
   if (state.controlMode === 'online' && net.role === 'guest') {
+    if (net.paused) { inputState.p1Boost = false; return; }
     const b = !!(keys['Space'] || keys['ShiftLeft'] || keys['ShiftRight'] || keys['Enter']);
     if (b !== inputState.p1Boost) {
       inputState.p1Boost = b;
@@ -526,6 +545,7 @@ function updateBoostKeys() {
 // 转弯过程由 Snake.update 按 TURN_RADIUS 沿真实圆弧完成，不能直接指定任意角度。
 function triggerLocalTurn(nd) {
   if (nd === null || nd === undefined || state.gameState !== 'playing') return;
+  if (state.controlMode === 'online' && net.paused) return;
   if (state.controlMode === 'online' && net.role === 'guest') {
     sendToHost({ t: 'turn', dir: nd });
     const me = state.snakes.find(s => s.controller === net.myId);
@@ -539,6 +559,7 @@ function triggerLocalTurn(nd) {
 
 function triggerLocalSever() {
   if (state.gameState !== 'playing') return;
+  if (state.controlMode === 'online' && net.paused) return;
   if (state.controlMode === 'online' && net.role === 'guest') {
     sendToHost({ t: 'sever' });
     return;
@@ -641,6 +662,7 @@ const btnTouchBoost = document.getElementById('btn-touch-boost');
 btnTouchBoost.addEventListener('touchstart', e => {
   sfx.init();
   e.preventDefault();
+  if (state.controlMode === 'online' && net.paused) return;
   inputState.p1Boost = true;
   if (state.controlMode === 'online' && net.role === 'guest') sendToHost({ t: 'boost', on: true });
 }, { passive: false });

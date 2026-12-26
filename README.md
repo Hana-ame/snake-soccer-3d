@@ -70,6 +70,16 @@
 - 实现位置：`src/config.js`（三个常量）、`src/state.js`（`ball` / `extraBall` 的 `kills`、`aliveTime` 与重置）、`src/physics.js`（计时、击杀计数、`calcGoalPoints`、`onGoalScored`、`showGoalBanner`）、`src/network.js`（`goal.gi`）、`index.html`（规则卡与横幅默认文案）。
 - 验证：`E:\snake-soccer-test\verify-ice-dynamic.mjs` 覆盖公式、护盾不计数、碾压击杀 +1、暂停不计时、出界清零、金球独立统计、guest 横幅明细、`ball.reset()` 清零。
 
+## 📶 联机网络波动：暂停等待玩家（房客不再瞬移）
+
+联机由房主权威模拟、房客在 60Hz 快照间外推。网络不好时旧逻辑会让房客继续按旧快照外推，新快照到达后再被硬拉回去，表现为不停瞬移。现在改为**先暂停、等待网络恢复再继续**：
+
+- **房主检测**：房主记录每个在线房客的 `lastHeardAt` / `lastAckAt` / 平滑 RTT（`src/network.js` `updateNetHealth`）。房客每 4 个快照回传一次 `{t:'ack', sq}`；超过 `NET_STALL_MS = 350ms` 没收到消息/ack，或平滑 RTT 超过 `NET_BAD_RTT_MS = 400ms`，房主立即进入网络暂停：冻结 60Hz 模拟（时间、蛇、球、道具、输入全部停止），广播 `netpause`，并在快照中附带 `np: 1` / `npr` / `sq`。暂停期间仍以 20Hz 发送冻结快照并接收房客 ack，用来探测网络恢复。
+- **房客检测**：房客若超过 350ms 收不到房主快照，本地立即冻结（停止球/自己的蛇外推与预测），显示等待层；收到 `netpause` 或快照 `np: 1` 时保持等待，不会单边继续跑。
+- **恢复防抖**：房主要求所有房客重新持续回 ack / 收快照且 RTT 回落到 `NET_HEALTHY_RTT_MS = 280ms` 以下并稳定保持 `NET_RESUME_STABLE_MS = 600ms`，才发送 `netresume` 并继续对局；房客本地断流同样要连续 600ms 收到快照才解除等待，避免来回抖动。
+- **等待提示**：`#net-pause-overlay` 显示原因（哪位玩家）、已等待时间（`已等待 N 秒`）；等待超过 `NET_LEAVE_HINT_AFTER_MS = 5s` 后显示离开提示与按钮（房客「离开房间」/ 房主「结束联机」）。房客主动离开或断线后，房主端原有 `conn.on('close')` 逻辑会把该玩家的蛇交给 AI 接管（`controller = 'ai'`），随后自动解除剩余等待继续比赛。
+- **验证**：`E:\snake-soccer-test\verify-net-pause.mjs` 覆盖健康不暂停、断流暂停与冻结、等待时间/离开提示、恢复防抖、高 RTT 暂停、离开后恢复、房客本地断流/恢复、房主暂停透传、ack/RTT 与暂停期间忽略输入。
+
 ## 🏁 终场哨响收尾动画
 
 比赛结束（时间耗尽且非平局，或金球加时绝杀）时不再瞬间冻结全场并弹出结算，而是进入约 2.35 秒的 `ending` 收尾阶段：
