@@ -64,6 +64,11 @@ jobs:
         run: node scripts/configure-android.mjs
 
       - name: Build signed release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/android/app/keystore/androidkey.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
