@@ -17,7 +17,7 @@ import {
   buildStadium, updateShrinkVisuals, foodGeo
 } from './scene.js';
 import { distToSegmentSq } from './ai.js';
-import { spawnParticles, spawnFood, createPoopMesh } from './entities.js';
+import { spawnParticles, spawnFood, createPoopMesh, disposeBlockMesh, disposeFoodMesh, disposePowerupMesh, disposePoopMesh } from './entities.js';
 import { broadcastToGuests, sendToHost } from './network.js';
 
 const _replayAxis = new THREE.Vector3();
@@ -458,7 +458,7 @@ export function resolveCollisions(dt) {
         _hit.nz = -s * lnx + c * lnz;
         _hit.pen = pen;
         applyHitResponse(b, BLOCK_RESTITUTION);
-        if (blk.mesh) scene.remove(blk.mesh);
+        if (blk.mesh) disposeBlockMesh(blk.mesh);
         state.severedBlocks.splice(i, 1);
         sfx.play('bounce');
         spawnParticles(blk.x, 0.6, blk.z, 0xfacc15, 7, 7);
@@ -632,7 +632,7 @@ export function resolveCollisions(dt) {
       }
 
       if (dist < SNAKE_HEAD_R + f.r) {
-        scene.remove(f.mesh);
+        disposeFoodMesh(f.mesh);
         state.foods.splice(i, 1);
         s.grow(f.value === 2 ? 2.8 : 1.6);
         addScore(s.team, f.value);
@@ -645,7 +645,7 @@ export function resolveCollisions(dt) {
     for (let i = state.powerups.length - 1; i >= 0; i--) {
       const pu = state.powerups[i];
       if (Math.hypot(s.x - pu.x, s.z - pu.z) < SNAKE_HEAD_R + pu.r) {
-        scene.remove(pu.mesh);
+        disposePowerupMesh(pu.mesh);
         state.powerups.splice(i, 1);
         applyPowerup(s, pu.spec);
       }
@@ -657,7 +657,7 @@ export function resolveCollisions(dt) {
         const p = state.poops[i];
         if (p.ownerId === s.id && p.age < 0.45) continue;
         if (Math.hypot(s.x - p.x, s.z - p.z) < SNAKE_HEAD_R + p.r * 0.78) {
-          scene.remove(p.mesh);
+          disposePoopMesh(p.mesh);
           state.poops.splice(i, 1);
           s.die(`💩💀 ${s.name} 吃屎暴毙!`, 'poops');
           break;
@@ -1162,7 +1162,7 @@ export function onGoalScored(scoringTeam, scoringBall = ball) {
     state.suddenDeath = false;
     state.shrinkInset = 0;
     updateShrinkVisuals();
-    setTimeout(() => hooks.endMatch(), 1400);
+    state.suddenDeathEndTimer = 1.4;
     state.goalPauseTimer = 2.0;
     return;
   }

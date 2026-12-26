@@ -24,6 +24,7 @@ export const state = {
   // 比赛模式与流程
   gameState: 'menu', // 'menu' | 'playing' | 'paused' | 'goal_pause' | 'ending' | 'gameover'
   endSequence: null, // 终场哨响收尾动画 { t, duration }
+  suddenDeathEndTimer: 0, // 金球绝杀结算延时（固定步长倒计时，替代 setTimeout）
   controlMode: '1p', // '1p' | '2p' | 'online'
   teamSize: 2,
   localSide: 'blue',

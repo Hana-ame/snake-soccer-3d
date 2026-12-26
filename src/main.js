@@ -10,7 +10,7 @@ import {
   extraBallGroup, extraBallMesh,
   buildStadium, updateShrinkVisuals, updateCamera
 } from './scene.js';
-import { clearEntities, spawnTeams, spawnFood, spawnPowerup, updateParticles } from './entities.js';
+import { clearEntities, spawnTeams, spawnFood, spawnPowerup, updateParticles, disposePowerupMesh } from './entities.js';
 import {
   stepBallPhysics, resolveCollisions, activateDoubleBall, triggerChaosEvent,
   hideReplayPowerups, recordReplayFrame, applyReplayFrame, updateEmotes
@@ -42,6 +42,7 @@ export function startMatch() {
   state.finalDoubleBallTriggered = false;
   state.nextChaosTime = 90;
   state.suddenDeath = false;
+  state.suddenDeathEndTimer = 0;
   state.shrinkInset = 0;
   if (state.GOAL_HALF_H !== state.baseGoalHalfH) { state.GOAL_HALF_H = state.baseGoalHalfH; buildStadium(); }
   updateShrinkVisuals();
@@ -133,6 +134,7 @@ export function endMatch() {
   // 终场哨响：立即定住所有蛇，球进入单独的真实物理步进（见 stepSimulation 的 ending 分支），
   // 播完哨响动画后再弹出结算面板。
   state.gameState = 'ending';
+  state.suddenDeathEndTimer = 0;
   state.endSequence = { t: 0, duration: END_WHISTLE_DURATION };
   state.replayActive = false;
   hideReplayPowerups();
@@ -225,6 +227,8 @@ export function stepSimulation(fixedDt) {
       blk.age += fixedDt;
       if (blk.safeTimer > 0) blk.safeTimer -= fixedDt;
     }
+    for (const p of state.poops) p.age += fixedDt;
+    for (const pu of state.powerups) pu.age += fixedDt;
     if (state.freezeTeamTimer.blue > 0) state.freezeTeamTimer.blue = Math.max(0, state.freezeTeamTimer.blue - fixedDt);
     if (state.freezeTeamTimer.red > 0) state.freezeTeamTimer.red = Math.max(0, state.freezeTeamTimer.red - fixedDt);
 
@@ -266,6 +270,14 @@ export function stepSimulation(fixedDt) {
     if (seq.t >= seq.duration) finishEndMatch();
   } else if (state.gameState === 'goal_pause') {
     if (state.controlMode === 'online' && net.role === 'guest') return;
+    if (state.suddenDeathEndTimer > 0) {
+      state.suddenDeathEndTimer -= fixedDt;
+      if (state.suddenDeathEndTimer <= 0) {
+        state.suddenDeathEndTimer = 0;
+        endMatch();
+        return;
+      }
+    }
     if (state.replayActive && state.replayFrames.length > 0) {
       state.replayCursor += fixedDt * 60 * 0.4; // 0.4x slow-motion playback
       const idx = Math.min(state.replayFrames.length - 1, Math.floor(state.replayCursor));
@@ -476,6 +488,7 @@ export function animate(now) {
         s.x = Math.max(-boundW + pad, Math.min(boundW - pad, s.x + dVec.x * spd * dt));
         s.z = Math.max(-boundH + pad, Math.min(boundH - pad, s.z + dVec.z * spd * dt));
         if (s.points.length > 0) { s.points[0].x = s.x; s.points[0].z = s.z; }
+        s.trimPolylineToLength();
       }
       s.rebuildContinuousBody();
       s.headGroup.position.set(s.x, SNAKE_HEAD_CENTER_Y, s.z);
@@ -503,12 +516,11 @@ export function animate(now) {
       f.mesh.position.set(f.x, 0.7 + Math.sin(elapsed * 3.5 + f.phase) * 0.18, f.z);
     }
     for (const p of state.poops) {
-      // 大便永久保留（除非被蛇吃掉，由 physics.js 移除）；age 仅用于自身短时免疫判定
-      p.age += dt;
+      // 大便永久保留（除非被蛇吃掉，由 physics.js 移除）；age 在 stepSimulation 固定步长中累加
+      p.mesh.rotation.y = Math.sin(elapsed * 0.8 + p.x) * 0.03;
     }
     for (let i = state.powerups.length - 1; i >= 0; i--) {
       const pu = state.powerups[i];
-      pu.age += dt;
       pu.core.rotation.y += 2.5 * dt;
       pu.core.rotation.x += 1.4 * dt;
       pu.mesh.position.y = 1.15 + Math.sin(elapsed * 4 + i) * 0.25;
@@ -517,7 +529,7 @@ export function animate(now) {
         pu.shadow.scale.setScalar(1.18 - (pu.mesh.position.y - 0.9) * 0.35);
       }
       if (pu.age > pu.maxAge) {
-        scene.remove(pu.mesh);
+        disposePowerupMesh(pu.mesh);
         state.powerups.splice(i, 1);
       }
     }

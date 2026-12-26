@@ -26,15 +26,87 @@ export function distToSegmentSq(px, pz, ax, az, bx, bz) {
 }
 
 
+function stopCustomAIWorker(cfg) {
+  if (cfg.aiTimeoutTimer) { try { clearTimeout(cfg.aiTimeoutTimer); } catch (_) {} cfg.aiTimeoutTimer = 0; }
+  if (cfg.aiWorker) { try { cfg.aiWorker.terminate(); } catch (_) {} }
+  cfg.aiWorker = null;
+  cfg.aiPending = false;
+  cfg.aiDecision = null;
+  cfg.aiDecisionAt = 0;
+  cfg.compiledFn = null;
+}
+
 export function compileCustomAI(team) {
   const cfg = aiConfig[team];
+  stopCustomAIWorker(cfg);
   try {
-    cfg.compiledFn = new Function('ctx', cfg.code);
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+      throw new Error('当前环境不支持 Web Worker 沙箱');
+    }
+    const source = String(cfg.code == null ? '' : cfg.code);
+    if (source.length > 20000) throw new Error('代码过长（上限 20000 字符）');
+    // 主线程只做语法解析校验，不执行用户代码
+    new Function('ctx', source);
+    const workerSrc = `
+      'use strict';
+      const __post = self.postMessage.bind(self);
+      let __fn = null;
+      try {
+        self.fetch = undefined; self.XMLHttpRequest = undefined; self.WebSocket = undefined;
+        self.importScripts = undefined; self.EventSource = undefined; self.indexedDB = undefined;
+        self.postMessage = function () {};
+      } catch (_) {}
+      self.onmessage = function (ev) {
+        const d = ev.data || {};
+        try {
+          if (!__fn) __fn = new Function('ctx', ${JSON.stringify(source)});
+          const res = __fn(d.ctx);
+          let out = null;
+          if (typeof res === 'number' && res >= 0 && res <= 3) out = { dir: Math.floor(res), boost: false };
+          else if (res && typeof res === 'object') {
+            const dir = (typeof res.dir === 'number' && res.dir >= 0 && res.dir <= 3) ? Math.floor(res.dir) : null;
+            out = { dir, boost: !!res.boost };
+          }
+          __post({ id: d.id, ok: true, out });
+        } catch (err) {
+          __post({ id: d.id, ok: false, error: String((err && err.message) || err).slice(0, 160) });
+        }
+      };
+    `;
+    const blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }));
+    let worker;
+    try { worker = new Worker(blobUrl); } finally { URL.revokeObjectURL(blobUrl); }
+    cfg.aiWorker = worker;
+    cfg.aiReqId = 0;
+    cfg.aiPending = false;
+    cfg.aiRequestedAt = 0;
+    cfg.aiTimeoutTimer = 0;
+    cfg.aiDecision = null;
+    cfg.aiDecisionAt = 0;
+    worker.onmessage = ev => {
+      const d = ev.data || {};
+      if (d.id !== cfg.aiReqId) return;
+      cfg.aiPending = false;
+      if (cfg.aiTimeoutTimer) { clearTimeout(cfg.aiTimeoutTimer); cfg.aiTimeoutTimer = 0; }
+      if (!d.ok) {
+        cfg.lastError = '运行错误: ' + String(d.error || '未知错误').slice(0, 120);
+        stopCustomAIWorker(cfg);
+        return;
+      }
+      cfg.aiDecision = d.out && (d.out.dir === null || (Number.isInteger(d.out.dir) && d.out.dir >= 0 && d.out.dir <= 3))
+        ? { dir: d.out.dir, boost: !!d.out.boost } : null;
+      cfg.aiDecisionAt = performance.now();
+    };
+    worker.onerror = ev => {
+      cfg.lastError = '沙箱 Worker 错误: ' + String((ev && ev.message) || '').slice(0, 120);
+      stopCustomAIWorker(cfg);
+    };
+    // UI 只关心是否已编译；真正执行在隔离 Worker 中异步完成
+    cfg.compiledFn = function customAiSandboxMarker() { return null; };
     cfg.lastError = '';
     return { ok: true };
   } catch (err) {
-    cfg.compiledFn = null;
-    cfg.lastError = '语法错误: ' + err.message;
+    cfg.lastError = '语法错误: ' + String((err && err.message) || err).slice(0, 120);
     return { ok: false, error: cfg.lastError };
   }
 }
@@ -194,44 +266,57 @@ export function computeAI(snake) {
   const cfg = aiConfig[snake.team];
   const isBlue = snake.team === 'blue';
 
-  // Run user-written JavaScript AI if enabled & compiled
-  if (cfg.useCode && typeof cfg.compiledFn === 'function') {
-    try {
-      const ctx = {
-        me: {
-          id: snake.id,
-          x: snake.x,
-          z: snake.z,
-          dir: snake.dir,
-          length: snake.bodyLength,
-          speed: snake.currentSpeed || SNAKE_BASE_SPEED,
-          canBoost: snake.bodyLength > MIN_BOOST_LEN,
-          team: snake.team,
-          points: snake.points
-        },
-        ball: { x: ball.x, z: ball.z, vx: ball.vx, vz: ball.vz, r: ball.r },
-        enemyGoal: { x: isBlue ? state.HALF_W : -state.HALF_W, z: 0 },
-        ownGoal: { x: isBlue ? -state.HALF_W : state.HALF_W, z: 0 },
-        foods: state.foods.map(f => ({ x: f.x, z: f.z, value: f.value })),
-        poops: state.poops.map(p => ({ x: p.x, z: p.z })),
-        powerups: state.powerups.map(pu => ({ x: pu.x, z: pu.z, id: pu.spec.id })),
-        snakes: state.snakes.map(s => ({
-          id: s.id, team: s.team, x: s.x, z: s.z, dir: s.dir,
-          length: s.bodyLength, alive: s.alive, points: s.points
-        })),
-        field: { halfW: state.HALF_W, halfH: state.HALF_H, goalHalfH: state.GOAL_HALF_H }
-      };
-      const res = cfg.compiledFn(ctx);
-      if (typeof res === 'number' && res >= 0 && res <= 3) {
-        return { dir: Math.floor(res), boost: false, urgent: true };
+  // Run user-written JavaScript AI in an isolated Web Worker (no DOM/window/network; 120ms timeout)
+  if (cfg.useCode && cfg.aiWorker) {
+    const nowMs = performance.now();
+    if (!cfg.aiPending && nowMs - (cfg.aiRequestedAt || 0) >= 33) {
+      try {
+        // 深拷贝为纯净可结构化克隆的数据：脚本拿不到实体内部可变引用
+        const ctx = {
+          me: {
+            id: snake.id,
+            x: snake.x,
+            z: snake.z,
+            dir: snake.dir,
+            length: snake.bodyLength,
+            speed: snake.currentSpeed || SNAKE_BASE_SPEED,
+            canBoost: snake.bodyLength > MIN_BOOST_LEN,
+            team: snake.team,
+            points: snake.points.map(p => Object.freeze({ x: p.x, z: p.z }))
+          },
+          ball: { x: ball.x, z: ball.z, vx: ball.vx, vz: ball.vz, r: ball.r },
+          enemyGoal: { x: isBlue ? state.HALF_W : -state.HALF_W, z: 0 },
+          ownGoal: { x: isBlue ? -state.HALF_W : state.HALF_W, z: 0 },
+          foods: state.foods.map(f => ({ x: f.x, z: f.z, value: f.value })),
+          poops: state.poops.map(p => ({ x: p.x, z: p.z })),
+          powerups: state.powerups.map(pu => ({ x: pu.x, z: pu.z, id: pu.spec.id })),
+          snakes: state.snakes.map(s => ({
+            id: s.id, team: s.team, x: s.x, z: s.z, dir: s.dir,
+            length: s.bodyLength, alive: s.alive, points: s.points.map(p => ({ x: p.x, z: p.z }))
+          })),
+          field: { halfW: state.HALF_W, halfH: state.HALF_H, goalHalfH: state.GOAL_HALF_H }
+        };
+        cfg.aiReqId = (cfg.aiReqId || 0) + 1;
+        cfg.aiPending = true;
+        cfg.aiRequestedAt = nowMs;
+        cfg.aiWorker.postMessage({ id: cfg.aiReqId, ctx });
+        if (cfg.aiTimeoutTimer) clearTimeout(cfg.aiTimeoutTimer);
+        cfg.aiTimeoutTimer = setTimeout(() => {
+          if (!cfg.aiPending) return;
+          cfg.lastError = '运行超时（>120ms），自定义 AI 已停用';
+          stopCustomAIWorker(cfg);
+        }, 120);
+      } catch (err) {
+        cfg.lastError = '运行错误: ' + String((err && err.message) || err).slice(0, 120);
+        stopCustomAIWorker(cfg);
       }
-      if (res && typeof res === 'object') {
-        const d = (typeof res.dir === 'number' && res.dir >= 0 && res.dir <= 3) ? Math.floor(res.dir) : snake.dir;
-        return { dir: d, boost: !!res.boost, urgent: true };
+    }
+    // 使用 Worker 最近一次成功的决策（短暂保持），尚未返回时先走内置 AI，避免阻塞主线程
+    if (cfg.aiDecision && nowMs - (cfg.aiDecisionAt || 0) < 400) {
+      const d = cfg.aiDecision.dir;
+      if (Number.isInteger(d) && d >= 0 && d <= 3) {
+        return { dir: d, boost: !!cfg.aiDecision.boost, urgent: true };
       }
-    } catch (err) {
-      cfg.lastError = '运行错误: ' + err.message;
-      cfg.compiledFn = null;
     }
   }
 

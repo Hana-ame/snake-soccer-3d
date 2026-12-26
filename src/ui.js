@@ -234,11 +234,18 @@ document.querySelectorAll('.size-btn').forEach(btn => {
 });
 
 document.getElementById('btn-start').addEventListener('click', () => hooks.startMatch());
-document.getElementById('btn-play-again').addEventListener('click', () => hooks.startMatch());
-document.getElementById('btn-restart-from-pause').addEventListener('click', () => hooks.startMatch());
+document.getElementById('btn-play-again').addEventListener('click', () => {
+  if (state.controlMode === 'online' && net.role === 'guest') return;
+  hooks.startMatch();
+});
+document.getElementById('btn-restart-from-pause').addEventListener('click', () => {
+  if (state.controlMode === 'online' && net.role === 'guest') return;
+  hooks.startMatch();
+});
 document.getElementById('btn-resume').addEventListener('click', () => hooks.resumeGame());
 
 document.getElementById('btn-pause').addEventListener('click', () => {
+  if (state.controlMode === 'online' && net.role === 'guest') return;
   if (state.gameState === 'playing') hooks.pauseGame();
   else if (state.gameState === 'paused') hooks.resumeGame();
 });
@@ -348,6 +355,8 @@ export function syncAIModalUI() {
 }
 
 export function openAIModal() {
+  // 联机房客端的 AI 由房主权威模拟，房客不能本地改 AI/暂停状态
+  if (state.controlMode === 'online' && net.role === 'guest') return;
   state.aiReturnState = state.gameState;
   if (state.gameState === 'playing') state.gameState = 'paused';
   syncAIModalUI();
@@ -370,7 +379,6 @@ export function closeAIModal() {
 document.getElementById('btn-open-ai-menu').addEventListener('click', openAIModal);
 document.getElementById('btn-ai-hud').addEventListener('click', openAIModal);
 document.getElementById('btn-ai-close').addEventListener('click', closeAIModal);
-document.getElementById('btn-ai-apply').addEventListener('click', closeAIModal);
 
 document.getElementById('ai-tab-blue').addEventListener('click', () => { state.aiEditingTeam = 'blue'; syncAIModalUI(); });
 document.getElementById('ai-tab-red').addEventListener('click', () => { state.aiEditingTeam = 'red'; syncAIModalUI(); });
@@ -379,13 +387,13 @@ document.querySelectorAll('.ai-preset-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     const p = AI_PRESETS[btn.dataset.preset];
     if (!p) return;
-    aiConfig[state.aiEditingTeam] = {
-      preset: btn.dataset.preset,
-      iq: p.iq,
-      aggression: p.aggression,
-      boostFreq: p.boostFreq,
-      defense: p.defense
-    };
+    const cfg = aiConfig[state.aiEditingTeam];
+    // 只更新预设数值字段，保留自定义代码/编译状态等字段，避免切换预设后编辑器变成 undefined
+    cfg.preset = btn.dataset.preset;
+    cfg.iq = p.iq;
+    cfg.aggression = p.aggression;
+    cfg.boostFreq = p.boostFreq;
+    cfg.defense = p.defense;
     syncAIModalUI();
   });
 });
@@ -435,15 +443,26 @@ document.getElementById('btn-ai-code-compile').addEventListener('click', () => {
   syncAIModalUI();
 });
 document.getElementById('btn-ai-apply').addEventListener('click', () => {
-  if (aiConfig[state.aiEditingTeam].useCode) {
-    aiConfig[state.aiEditingTeam].code = document.getElementById('ai-code-editor').value;
-    compileCustomAI(state.aiEditingTeam);
+  const cfg = aiConfig[state.aiEditingTeam];
+  if (cfg.useCode) {
+    cfg.code = document.getElementById('ai-code-editor').value;
+    const res = compileCustomAI(state.aiEditingTeam);
+    if (!res.ok) {
+      // 编译失败时保持弹窗打开并显示错误，不关闭后吞掉报错
+      syncAIModalUI();
+      return;
+    }
   }
+  closeAIModal();
 });
 
 document.getElementById('btn-ai-copy-both').addEventListener('click', () => {
   const other = state.aiEditingTeam === 'blue' ? 'red' : 'blue';
-  aiConfig[other] = { ...aiConfig[state.aiEditingTeam] };
+  const src = aiConfig[state.aiEditingTeam];
+  aiConfig[other] = {
+    preset: src.preset, iq: src.iq, aggression: src.aggression, boostFreq: src.boostFreq,
+    defense: src.defense, useCode: src.useCode, code: src.code, compiledFn: null, lastError: ''
+  };
   if (aiConfig[other].useCode) compileCustomAI(other);
   syncAIModalUI();
 });
@@ -464,6 +483,7 @@ window.addEventListener('keydown', e => {
     if (state.gameState === 'playing') e.preventDefault();
   }
   if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (state.controlMode === 'online' && net.role === 'guest') return;
     if (state.gameState === 'playing') hooks.pauseGame();
     else if (state.gameState === 'paused') hooks.resumeGame();
   }
@@ -525,17 +545,18 @@ window.addEventListener('keyup', e => {
 function updateBoostKeys() {
   if (state.controlMode === 'online' && net.role === 'guest') {
     if (net.paused) { inputState.p1Boost = false; return; }
-    const b = !!(keys['Space'] || keys['ShiftLeft'] || keys['ShiftRight'] || keys['Enter']);
+    // Shift 专用于断尾，不能同时触发加速/拉屎；加速只用 Space / Enter
+    const b = !!(keys['Space'] || keys['Enter']);
     if (b !== inputState.p1Boost) {
       inputState.p1Boost = b;
       sendToHost({ t: 'boost', on: b });
     }
   } else if (state.controlMode === '1p' || state.controlMode === 'online') {
-    inputState.p1Boost = !!(keys['Space'] || keys['ShiftLeft'] || keys['ShiftRight']);
+    inputState.p1Boost = !!(keys['Space']);
     inputState.p2Boost = false;
   } else {
-    inputState.p1Boost = !!(keys['Space'] || keys['ShiftLeft']);
-    inputState.p2Boost = !!(keys['Enter'] || keys['ShiftRight'] || keys['Slash'] || keys['Numpad0']);
+    inputState.p1Boost = !!(keys['Space']);
+    inputState.p2Boost = !!(keys['Enter'] || keys['Slash'] || keys['Numpad0']);
   }
 }
 

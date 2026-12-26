@@ -2,6 +2,11 @@ name: Build Android APK (Capacitor, signed release)
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to upload APK to (default v1.0.0)'
+        required: false
+        default: 'v1.0.0'
   push:
     tags:
       - 'android-v*'
@@ -41,7 +46,7 @@ jobs:
 
       - name: Install npm dependencies & prepare offline web assets
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run prepare:android
 
       - name: Generate Capacitor Android project
@@ -90,7 +95,18 @@ jobs:
           path: dist-apk/SnakeSoccer3D-android-release.apk
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Release v1.0.0
+      - name: Publish APK to matching GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v1.0.0 dist-apk/SnakeSoccer3D-android-release.apk --clobber
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/android-v* ]]; then
+            TAG="v${GITHUB_REF_NAME#android-v}"
+          else
+            TAG="${{ inputs.release_tag }}"
+          fi
+          TAG="${TAG:-v1.0.0}"
+          echo "Publishing APK to release: $TAG"
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Snake Soccer 3D $TAG" --notes "Snake Soccer 3D $TAG release" --latest=false
+          fi
+          gh release upload "$TAG" dist-apk/SnakeSoccer3D-android-release.apk --clobber -R "$GITHUB_REPOSITORY"

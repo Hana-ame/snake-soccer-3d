@@ -87,6 +87,45 @@ export function createPoopMesh() {
   return g;
 }
 
+// 实体移除时释放独立的 GPU 资源；共享几何/材质（食物球、接触阴影、poopMat 等）不释放
+function disposeUniqueMeshResources(obj, sharedGeo, sharedMat) {
+  if (!obj) return;
+  obj.traverse(child => {
+    if (!child.isMesh) return;
+    if (child.geometry && child.geometry !== sharedGeo && child.geometry !== foodGeo && child.geometry !== particleGeo) {
+      child.geometry.dispose();
+    }
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      if (mat === sharedMat || mat === contactShadowMat || mat === poopMat || mat === poopHighlightMat || mat === eyeWhiteMat || mat === eyePupilMat) continue;
+      if (mat.map) mat.map.dispose();
+      mat.dispose();
+    }
+  });
+}
+
+export function disposeFoodMesh(mesh) {
+  if (!mesh) return;
+  if (mesh.material && mesh.material !== contactShadowMat) mesh.material.dispose();
+  scene.remove(mesh);
+}
+
+export function disposePoopMesh(mesh) {
+  disposeUniqueMeshResources(mesh, contactShadowGeo, contactShadowMat);
+  scene.remove(mesh);
+}
+
+export function disposePowerupMesh(mesh) {
+  disposeUniqueMeshResources(mesh, contactShadowGeo, contactShadowMat);
+  scene.remove(mesh);
+}
+
+export function disposeBlockMesh(mesh) {
+  disposeUniqueMeshResources(mesh);
+  scene.remove(mesh);
+}
+
 export function spawnPoop(x, z, ownerId) {
   // 大便永久保留在场上，除非被蛇吃掉（不设数量上限淘汰、不按时间过期）
   const mesh = createPoopMesh();
@@ -601,7 +640,6 @@ export class Snake {
     // Sample obstacle blocks along the severed back half of the polyline
     let acc = 0;
     let nextDrop = keepLen + 0.6;
-    const blkGeo = new THREE.BoxGeometry(1.12, 0.92, 1.12);
     for (let i = 0; i < this.points.length - 1; i++) {
       const a = this.points[i], b = this.points[i + 1];
       const segLen = Math.hypot(b.x - a.x, b.z - a.z);
@@ -616,7 +654,7 @@ export class Snake {
           emissiveIntensity: 0.25
         });
         const ry = Math.random() * 0.6;
-        const mesh = new THREE.Mesh(blkGeo, blkMat);
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.92, 1.12), blkMat);
         mesh.position.set(bx, 0.50, bz);
         mesh.rotation.y = ry;
         mesh.castShadow = true;
@@ -845,11 +883,11 @@ export class Snake {
 
 export function clearEntities() {
   state.snakes.forEach(s => s.destroy()); state.snakes = [];
-  state.foods.forEach(f => scene.remove(f.mesh)); state.foods = [];
-  state.poops.forEach(p => scene.remove(p.mesh)); state.poops = [];
-  state.powerups.forEach(pu => scene.remove(pu.mesh)); state.powerups = [];
+  state.foods.forEach(f => disposeFoodMesh(f.mesh)); state.foods = [];
+  state.poops.forEach(p => disposePoopMesh(p.mesh)); state.poops = [];
+  state.powerups.forEach(pu => disposePowerupMesh(pu.mesh)); state.powerups = [];
   state.particles.forEach(p => scene.remove(p.mesh)); state.particles = [];
-  state.severedBlocks.forEach(b => scene.remove(b.mesh)); state.severedBlocks = [];
+  state.severedBlocks.forEach(b => disposeBlockMesh(b.mesh)); state.severedBlocks = [];
   state.activeEmotes.forEach(e => e.el.remove()); state.activeEmotes = [];
   if (hooks.hideReplayPowerups) hooks.hideReplayPowerups();
   extraBall.deactivate();

@@ -5,7 +5,7 @@
 //   - CDN 依赖脚本/字体：缓存优先（离线也能打开游戏）
 //   - 其它跨域请求（如 PeerJS 信令服务器）：完全放行，不缓存
 
-const CACHE_VERSION = 'v23';
+const CACHE_VERSION = 'v25';
 const CACHE_NAME = `snake-soccer-3d-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -25,6 +25,9 @@ const APP_SHELL = [
   './src/ai.js',
   './src/pwa.js',
   './src/mobile.js',
+  './vendor/tailwindcss.js',
+  './vendor/three.min.js',
+  './vendor/peerjs.min.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -41,9 +44,6 @@ const CDN_HOSTS = new Set([
 
 // 第三方核心依赖：激活后由页面发消息触发后台预热缓存（不阻塞 Service Worker 安装/激活）
 const CDN_PRECACHE = [
-  'https://cdn.tailwindcss.com/3.4.17',
-  'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
-  'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js',
   'https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap'
 ];
 
@@ -140,10 +140,20 @@ async function networkFirstNavigation(req) {
   }
 }
 
+async function fetchWithTimeout(input, init = {}, timeoutMs = 4000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { try { controller.abort(); } catch (_) {} }, timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function networkFirstAsset(req) {
   const cache = await caches.open(CACHE_NAME);
   try {
-    const fresh = await fetch(req, { cache: 'no-cache' });
+    const fresh = await fetchWithTimeout(req, { cache: 'no-cache' }, 4000);
     if (fresh && fresh.ok) cache.put(req, fresh.clone()).catch(() => {});
     return fresh;
   } catch (_) {
@@ -158,7 +168,7 @@ async function cacheFirstCrossOrigin(req) {
   const cached = await cache.match(req);
   if (cached) return cached;
 
-  const res = await fetch(req);
+  const res = await fetchWithTimeout(req, {}, 8000);
   if (res && (res.ok || res.type === 'opaque')) {
     cache.put(req, res.clone()).catch(() => {});
   }

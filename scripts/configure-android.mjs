@@ -50,7 +50,10 @@ if (!gradle.includes('signingConfigs')) {
 if (!/release\s*\{[\s\S]*?signingConfig\s+signingConfigs\.release/.test(gradle)) {
   gradle = gradle.replace(/(buildTypes\s*\{[\s\S]*?release\s*\{)/, '$1\n            signingConfig signingConfigs.release');
 }
-gradle = gradle.replace(/versionCode\s+\d+/, 'versionCode 2');
-gradle = gradle.replace(/versionName\s+"[^"]*"/, 'versionName "1.1.0"');
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8'));
+const versionName = String(pkg.version || '1.1.0').slice(0, 32);
+const versionCode = /^\d+$/.test(String(process.env.ANDROID_VERSION_CODE || '')) ? String(process.env.ANDROID_VERSION_CODE) : '2';
+gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
 fs.writeFileSync(appGradlePath, gradle, 'utf-8');
-console.log('[android-config] release signingConfig wired to KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD; versionName=1.1.0 versionCode=2');
+console.log(`[android-config] release signingConfig wired to KEYSTORE_PATH/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD; versionName=${versionName} versionCode=${versionCode}`);

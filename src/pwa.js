@@ -6,6 +6,12 @@
 
 const isTauri = typeof window !== 'undefined' &&
   ('__TAURI_INTERNALS__' in window || '__TAURI__' in window || location.protocol === 'tauri:');
+const isCapacitorNative = typeof window !== 'undefined' && !!(
+  (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
+  (window.Capacitor && typeof window.Capacitor.getPlatform === 'function' && window.Capacitor.getPlatform() !== 'web') ||
+  location.protocol === 'capacitor:'
+);
+const isNativeShell = isTauri || isCapacitorNative;
 
 let installAccepted = false;
 
@@ -288,8 +294,8 @@ export function registerServiceWorker() {
 }
 
 export function initPWA() {
-  // Tauri 桌面版已经是独立 App，不需要 PWA 安装入口与 Service Worker
-  if (isTauri) {
+  // Tauri 桌面版与 Capacitor Android 原生壳已经是独立 App，不需要 PWA 安装入口与 Service Worker
+  if (isNativeShell) {
     const row = document.getElementById('install-row');
     if (row) row.classList.add('hidden');
     return;

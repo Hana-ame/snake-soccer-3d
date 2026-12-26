@@ -68,7 +68,7 @@
 - 展示：进球横幅 `#banner-sub` 与事件播报显示明细，如 `蓝队 破门得分 +9!（击杀3 +6 · 存活25秒 +2）`，其中括号内依次是击杀加成与存活加成。
 - 联机同步：房主在 `goal` 消息里附带 `gi` 明细（`total/base/kills/killPts/alive/timePts`），房客在 `src/network.js` 收到后把 `msg.gi` 传给 `showGoalBanner()` 显示同一分数；总分仍由房主快照 `sb/sr` 同步。
 - 实现位置：`src/config.js`（三个常量）、`src/state.js`（`ball` / `extraBall` 的 `kills`、`aliveTime` 与重置）、`src/physics.js`（计时、击杀计数、`calcGoalPoints`、`onGoalScored`、`showGoalBanner`）、`src/network.js`（`goal.gi`）、`index.html`（规则卡与横幅默认文案）。
-- 验证：`E:\snake-soccer-test\verify-ice-dynamic.mjs` 覆盖公式、护盾不计数、碾压击杀 +1、暂停不计时、出界清零、金球独立统计、guest 横幅明细、`ball.reset()` 清零。
+- 验证：`verify-ice-dynamic.mjs` 覆盖公式、护盾不计数、碾压击杀 +1、暂停不计时、出界清零、金球独立统计、guest 横幅明细、`ball.reset()` 清零。
 
 ## 📶 联机网络波动：暂停等待玩家（房客不再瞬移）
 
@@ -78,7 +78,7 @@
 - **房客检测**：房客若超过 350ms 收不到房主快照，本地立即冻结（停止球/自己的蛇外推与预测），显示等待层；收到 `netpause` 或快照 `np: 1` 时保持等待，不会单边继续跑。
 - **恢复防抖**：房主要求所有房客重新持续回 ack / 收快照且 RTT 回落到 `NET_HEALTHY_RTT_MS = 280ms` 以下并稳定保持 `NET_RESUME_STABLE_MS = 600ms`，才发送 `netresume` 并继续对局；房客本地断流同样要连续 600ms 收到快照才解除等待，避免来回抖动。
 - **等待提示**：`#net-pause-overlay` 显示原因（哪位玩家）、已等待时间（`已等待 N 秒`）；等待超过 `NET_LEAVE_HINT_AFTER_MS = 5s` 后显示离开提示与按钮（房客「离开房间」/ 房主「结束联机」）。房客主动离开或断线后，房主端原有 `conn.on('close')` 逻辑会把该玩家的蛇交给 AI 接管（`controller = 'ai'`），随后自动解除剩余等待继续比赛。
-- **验证**：`E:\snake-soccer-test\verify-net-pause.mjs` 覆盖健康不暂停、断流暂停与冻结、等待时间/离开提示、恢复防抖、高 RTT 暂停、离开后恢复、房客本地断流/恢复、房主暂停透传、ack/RTT 与暂停期间忽略输入。
+- **验证**：`verify-net-pause.mjs` 覆盖健康不暂停、断流暂停与冻结、等待时间/离开提示、恢复防抖、高 RTT 暂停、离开后恢复、房客本地断流/恢复、房主暂停透传、ack/RTT 与暂停期间忽略输入。
 
 ## 🏁 终场哨响收尾动画
 
@@ -88,7 +88,7 @@
 - **所有蛇定身**：`state.gameState = 'ending'` 后不再调用 `snake.update` / `resolveCollisions`，蛇的位置、朝向、光环与头顶箭头全部静止。
 - **球继续动一动**：`stepSimulation` 的 `ending` 分支只对球调用 `stepBallPhysics(fixedDt, false)`，球按原有真实物理惯性继续滚动 / 弹跳 / 自转（重力、地面摩擦、墙/门柱/球网/弹柱碰撞照常），不判定进球、不计分；网络房客收到 `end` 后也本地跑同一套球物理收尾。
 - **结算入场**：收尾计时结束才切到 `gameover` 并弹出结算面板（带缩放入场动画），`startMatch` / `startGuestMatch` / 返回主菜单都会清掉哨响层与 `endSequence`。
-- **验证**：`E:\snake-soccer-test\verify-final-whistle.mjs` 覆盖进入 ending、蛇定身、球位移、结算延时弹出与重开清理；截图 `shots/final-whistle.png`。
+- **验证**：`verify-final-whistle.mjs` 覆盖进入 ending、蛇定身、球位移、结算延时弹出与重开清理；截图 `shots/final-whistle.png`。
 
 ## 🧊 冰面球场（视觉重置）
 
@@ -98,7 +98,7 @@
 - 场地线、中圈与点球点统一用浅冰蓝 `rgba(224,242,254,0.86)` / `#e0f2fe`，在深底上清晰可见；
 - 冰面装饰：低对比霜点（`rgba(224,242,254,0.045)`，900 点）+ 浅冰蓝细划痕（`rgba(186,230,253,0.22)`，45 条）；
 - 两侧禁区渐变透明度 0.24 → 0.32，蓝/红阵营区在深底上可辨；
-- 仅影响 `ice` 主题，经典绿茵与弹球台配色保持不变。改前/改后对比截图：`E:\snake-soccer-test\shots\ice-before.png`、`ice-after.png`。
+- 仅影响 `ice` 主题，经典绿茵与弹球台配色保持不变。改前/改后对比截图：`ice-before.png`、`ice-after.png`（测试截图，不随仓库发布）。
 
 ## 🐍 四向锁定 + 真实转弯半径（转向途中切削球）
 蛇的稳态行进方向始终锁定在四向（右/下/左/上，`DIRS` / `controller` 输入与 AI 意图都是四向），不会沿任意角度直线走；换向不是瞬间 90° 甩头，而是按固定转弯半径走真实圆弧（`src/entities.js` `update` / `requestTurn` / `requestSteer`，参数在 `src/config.js`）：
@@ -115,7 +115,7 @@
 - **球-球切削**：双球碰撞同样在法向弹性冲量之外做接触点摩擦（`BALL_BALL_FRICTION = 0.25`），两球各自获得自转并交换切向速度。
 - **三维角速度**：球用 `wx, wy, wz` 三维角速度（惯量 `I = 0.4·m·r²`）替代旧的标量 `spin`；自转空气衰减 `BALL_SPIN_DECAY = 1.05/s`，上限 `BALL_SPIN_MAX = 30 rad/s`。
 - **三维马格努斯**：`a = MAGNUS_COEFF · (ω × v)`（0.085）：侧旋拉出横向弧线，上旋压球下坠、下旋托球上飘；球空中视觉自转按真实 `ω` 旋转（地面按位移滚动）。
-- **实测**（headless，见 `E:\snake-soccer-test\cuttingtest.mjs`）：正撞 `wy=0`；偏 0.5 侧切撞球 `wy=-1.62 rad/s`；之后 0.5s 飞行中侧切球横移 `z=+2.83`、正撞球 `z=0`，同一时间 `x=11.1` vs `11.9`。
+- **实测**（headless，见 `cuttingtest.mjs`）：正撞 `wy=0`；偏 0.5 侧切撞球 `wy=-1.62 rad/s`；之后 0.5s 飞行中侧切球横移 `z=+2.83`、正撞球 `z=0`，同一时间 `x=11.1` vs `11.9`。
 ## 一键发版 Windows `.exe` 与 macOS `.dmg`
 1. 合并覆盖到你原有的 `snake-soccer-3d` 仓库即可，不影响现有 GitHub Pages。
 2. 在仓库 **Settings → Actions → General → Workflow permissions** 勾选 **Read and write permissions**。
@@ -128,4 +128,4 @@
 ## 🐍 自咬保护（玩家蛇撞自己蛇身 = 撞边停下）
 - 玩家控制的蛇（本地 1P/2P、联机玩家，`controller !== 'ai'`）禁止咬到自己：`Snake.update` 在推进位置前用 `hitsOwnBody(nextX, nextZ)` 检查下一位置是否会压到自己蛇身（跳过脖子 2.25 单位，与旧自咬判定几何一致），会撞上时像撞球场边缘一样原地停下（位置不推进、`vx/vz = 0`），不会死亡；停下后航向照常可打方向（±100° 内），转开后即可继续前进。
 - 别的蛇照常死亡：撞到其他蛇身（任意蛇）、吃屎、撞断尾路障、被球碾杀对玩家蛇不变；AI 蛇不享受自咬保护，自咬仍按原规则当场死亡（`physics.js` 自咬判定只对 `controller === 'ai'` 生效）。
-- 实测（headless，`E:\snake-soccer-test\selftest.mjs`）：玩家蛇撞向自己身体时停在距蛇身 1.14 处（自咬判定半径 1.068）、150 帧间距 0 且始终存活；打方向 60 帧后向北移动 16.01 单位并存活；撞别的蛇身照常死亡；AI 蛇同样几何自咬在 x=4.15 处死亡；AI 蛇撞别的蛇身照常死亡。
+- 实测（headless，`selftest.mjs`）：玩家蛇撞向自己身体时停在距蛇身 1.14 处（自咬判定半径 1.068）、150 帧间距 0 且始终存活；打方向 60 帧后向北移动 16.01 单位并存活；撞别的蛇身照常死亡；AI 蛇同样几何自咬在 x=4.15 处死亡；AI 蛇撞别的蛇身照常死亡。

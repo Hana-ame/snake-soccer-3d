@@ -1,12 +1,12 @@
 // ==================== PeerJS P2P 多人联机大厅与状态同步 ====================
 import {
-  PEER_PREFIX, FIELD_PRESETS, FIELD_THEMES, AI_PRESETS, IQ_LABELS,
-  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, FINE_DIRS, fineIndexFromCardinal
+  PEER_PREFIX, FIELD_PRESETS, FIELD_THEMES, AI_PRESETS, IQ_LABELS, EMOTE_LIST,
+  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, FINE_DIRS, DIR_COUNT, fineIndexFromCardinal
 } from './config.js';
 import { state, net, aiConfig, defaultNick, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
 import { scene, ballGroup, extraBallGroup, setFieldSize, setFieldTheme, updateShrinkVisuals, buildStadium, contactShadowGeo, contactShadowMat } from './scene.js';
-import { spawnFood, createPoopMesh } from './entities.js';
+import { spawnFood, createPoopMesh, disposeFoodMesh, disposePoopMesh, disposePowerupMesh, disposeBlockMesh } from './entities.js';
 
 export function getMyNickname() {
   return (document.getElementById('input-nickname').value || '').trim().slice(0, 10) || defaultNick;
@@ -42,7 +42,13 @@ export function destroyPeer() {
 export function genRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
-  for (let i = 0; i < 5; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const buf = new Uint32Array(5);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < 5; i++) out += chars[buf[i] % chars.length];
+  } else {
+    for (let i = 0; i < 5; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  }
   return out;
 }
 
@@ -159,6 +165,21 @@ function setNetPausedHost(paused, reason = '') {
   syncNetPauseUI();
 }
 
+function kickGuest(pid, reason = '离开房间') {
+  const g = net.guestConns[pid];
+  if (!g) return;
+  try { g.conn.close(); } catch (_) {}
+  delete net.guestConns[pid];
+  net.lobbyPlayers = net.lobbyPlayers.filter(x => x.id !== pid);
+  const s = state.snakes.find(x => x.controller === pid);
+  if (s) {
+    s.controller = 'ai';
+    hooks.addFeed(`🔌 ${s.name} ${reason}，已由 AI 接管`);
+  }
+  const lobby = document.getElementById('lobby-overlay');
+  if (lobby && !lobby.classList.contains('hidden')) broadcastLobbyState();
+}
+
 function updateHostNetHealth(now) {
   const activeGame = state.gameState === 'playing' || state.gameState === 'goal_pause';
   if (!activeGame) {
@@ -208,6 +229,20 @@ function updateHostNetHealth(now) {
     net.lastPauseBroadcastAt = now;
   }
   let allHealthy = true;
+  // 防止恶意/失联房客永不回 ack 把整局永久锁死：等待超过阈值后踢出卡顿玩家并由 AI 接管
+  if (net.pauseStartedAt && now - net.pauseStartedAt >= NET_AUTO_KICK_MS) {
+    const stalled = entries.filter(([, g]) => {
+      const silentFor = now - (g.lastHeardAt || 0);
+      const ackSilent = now - (g.lastAckAt || 0);
+      return silentFor > NET_STALL_MS || ackSilent > NET_STALL_MS || (g.rttEma || 0) > NET_BAD_RTT_MS;
+    }).map(([pid]) => pid);
+    if (stalled.length) {
+      for (const pid of stalled) kickGuest(pid, '网络长时间无响应');
+      net.resumeStableSince = 0;
+      syncNetPauseUI();
+      return;
+    }
+  }
   for (const [, g] of entries) {
     const silentFor = now - (g.lastHeardAt || 0);
     const ackSilent = now - (g.lastAckAt || 0);
@@ -336,6 +371,111 @@ function escapeLobbyHtml(s) {
   ));
 }
 
+const MAX_LOBBY_PLAYERS = 6;
+const MAX_SNAP_FOODS = 80;
+const MAX_SNAP_POOPS = 240;
+const MAX_SNAP_POWERUPS = 16;
+const MAX_SNAP_BLOCKS = 240;
+const NET_AUTO_KICK_MS = 12000;
+
+function clampInt(v, min, max, def) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.trunc(n))) : def;
+}
+
+function finiteOr(v, def, min = -1e6, max = 1e6) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+}
+
+function sanitizeAiConfig(raw, fallback = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const basePreset = (fallback && fallback.preset) || 'balanced';
+  const presetKey = typeof src.preset === 'string' && (src.preset === 'custom' || AI_PRESETS[src.preset])
+    ? src.preset
+    : (basePreset === 'custom' || AI_PRESETS[basePreset] ? basePreset : 'balanced');
+  const preset = AI_PRESETS[presetKey] || null;
+  return {
+    preset: presetKey,
+    iq: clampInt(src.iq, 1, 4, preset ? preset.iq : clampInt(fallback.iq, 1, 4, 3)),
+    aggression: clampInt(src.aggression, 0, 100, preset ? preset.aggression : clampInt(fallback.aggression, 0, 100, 50)),
+    boostFreq: clampInt(src.boostFreq, 0, 100, preset ? preset.boostFreq : clampInt(fallback.boostFreq, 0, 100, 50)),
+    defense: clampInt(src.defense, 0, 100, preset ? preset.defense : clampInt(fallback.defense, 0, 100, 50)),
+    useCode: !!src.useCode
+  };
+}
+
+function sanitizeLobbyPlayers(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const p of raw.slice(0, MAX_LOBBY_PLAYERS)) {
+    if (!p || typeof p !== 'object') continue;
+    const id = String(p.id == null ? '' : p.id).slice(0, 24);
+    if (!id) continue;
+    out.push({
+      id,
+      name: String(p.name == null ? '玩家' : p.name).slice(0, 10),
+      team: p.team === 'red' ? 'red' : 'blue',
+      isHost: !!p.isHost,
+      ready: !!p.ready
+    });
+  }
+  return out;
+}
+
+function sanitizeSnapshot(st) {
+  if (!st || typeof st !== 'object' || !Number.isInteger(st.sq) || st.sq < 1) return null;
+  const ball = Array.isArray(st.ball) && st.ball.length >= 5 ? st.ball.slice(0, 10).map(v => finiteOr(v, 0, -500, 500)) : null;
+  if (!ball) return null;
+  const out = { ...st };
+  out.sq = st.sq;
+  out.np = st.np ? 1 : 0;
+  out.npr = String(st.npr == null ? '' : st.npr).slice(0, 120);
+  out.gs = ['playing', 'goal_pause', 'ending', 'paused', 'gameover', 'menu'].includes(st.gs) ? st.gs : 'playing';
+  out.time = finiteOr(st.time, 0, 0, 900);
+  out.sb = clampInt(st.sb, 0, 999, 0);
+  out.sr = clampInt(st.sr, 0, 999, 0);
+  out.gb = finiteOr(st.gb, 0, 0, 60);
+  out.ftb = finiteOr(st.ftb, 0, 0, 60);
+  out.ftr = finiteOr(st.ftr, 0, 0, 60);
+  out.ball = ball;
+  out.eb = Array.isArray(st.eb) && st.eb.length >= 5 ? st.eb.slice(0, 10).map(v => finiteOr(v, 0, -500, 500)) : null;
+  out.sd = !!st.sd;
+  out.si = finiteOr(st.si, 0, 0, Math.max(0, state.HALF_W * 0.5));
+  out.gh = clampInt(st.gh, 1, Math.max(2, Math.ceil(state.baseGoalHalfH * 1.5)), Math.round(state.GOAL_HALF_H));
+  out.snakes = (Array.isArray(st.snakes) ? st.snakes : []).slice(0, 6).map(sn => {
+    if (!sn || typeof sn !== 'object') return null;
+    const pts = (Array.isArray(sn.pts) ? sn.pts : []).slice(0, 480)
+      .filter(p => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      .map(p => [p[0], p[1]]);
+    return {
+      id: sn.id,
+      a: !!sn.a,
+      x: finiteOr(sn.x, 0, -500, 500),
+      z: finiteOr(sn.z, 0, -500, 500),
+      d: clampInt(sn.d, 0, 3, 0),
+      hd: clampInt(sn.hd, 0, DIR_COUNT - 1, undefined),
+      b: !!sn.b,
+      l: finiteOr(sn.l, 4, 1, 500),
+      sp: finiteOr(sn.sp, SNAKE_BASE_SPEED, 0, 100),
+      iv: finiteOr(sn.iv, 0, 0, 10),
+      sg: finiteOr(sn.sg, 0, 0, 10),
+      rt: finiteOr(sn.rt, 0, 0, 10),
+      bf: [0, 1, 2].map(i => finiteOr(Array.isArray(sn.bf) ? sn.bf[i] : 0, 0, 0, 999)),
+      pts
+    };
+  }).filter(Boolean);
+  out.foods = (Array.isArray(st.foods) ? st.foods : []).slice(0, MAX_SNAP_FOODS).filter(a => Array.isArray(a) && a.length >= 3)
+    .map(([x, z, v]) => [finiteOr(x, 0, -500, 500), finiteOr(z, 0, -500, 500), clampInt(v, 1, 2, 1)]);
+  out.poops = (Array.isArray(st.poops) ? st.poops : []).slice(0, MAX_SNAP_POOPS).filter(a => Array.isArray(a) && a.length >= 2)
+    .map(([x, z]) => [finiteOr(x, 0, -500, 500), finiteOr(z, 0, -500, 500)]);
+  out.powerups = (Array.isArray(st.powerups) ? st.powerups : []).slice(0, MAX_SNAP_POWERUPS).filter(a => Array.isArray(a) && a.length >= 3)
+    .map(([x, z, id]) => [finiteOr(x, 0, -500, 500), finiteOr(z, 0, -500, 500), POWERUP_TYPES.some(t => t.id === id) ? id : POWERUP_TYPES[0].id]);
+  out.blocks = (Array.isArray(st.blocks) ? st.blocks : []).slice(0, MAX_SNAP_BLOCKS).filter(a => Array.isArray(a) && a.length >= 4)
+    .map(([x, z, ry, col]) => [finiteOr(x, 0, -500, 500), finiteOr(z, 0, -500, 500), finiteOr(ry, 0, -10, 10), clampInt(col, 0, 0xffffff, 0xffffff)]);
+  return out;
+}
+
 export function renderLobbyUI() {
   const isHost = net.role === 'host';
   const bluePlayers = net.lobbyPlayers.filter(p => p.team === 'blue');
@@ -347,7 +487,9 @@ export function renderLobbyUI() {
 
   const renderSlots = (containerId, list, team) => {
     const el = document.getElementById(containerId);
-    const aiLabel = aiConfig[team].useCode ? '💻JS代码' : (AI_PRESETS[aiConfig[team].preset] ? AI_PRESETS[aiConfig[team].preset].label : '自定义');
+    const aiCfg = aiConfig[team] || {};
+    const safeIq = clampInt(aiCfg.iq, 1, 4, 3);
+    const aiLabel = aiCfg.useCode ? '💻JS代码' : (AI_PRESETS[aiCfg.preset] ? AI_PRESETS[aiCfg.preset].label : '自定义');
     let html = '';
     for (let i = 0; i < state.teamSize; i++) {
       const p = list[i];
@@ -367,7 +509,7 @@ export function renderLobbyUI() {
       } else {
         html += `<div class="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-900/40 border border-dashed border-white/15 text-slate-400">
           <span class="text-xs font-semibold">🤖 AI 自动补位</span>
-          <span class="text-[10px] text-slate-500">${aiLabel} · IQ${aiConfig[team].iq}</span>
+          <span class="text-[10px] text-slate-500">${escapeLobbyHtml(aiLabel)} · IQ${safeIq}</span>
         </div>`;
       }
     }
@@ -487,14 +629,35 @@ export function hostCreateRoom() {
     });
 
     net.peer.on('connection', conn => {
+      const lobbyOpen = !document.getElementById('lobby-overlay').classList.contains('hidden');
+      const activeMatch = ['playing', 'goal_pause', 'ending', 'paused'].includes(state.gameState);
+      const reject = reason => {
+        try {
+          conn.on('open', () => {
+            try { conn.send({ t: 'reject', reason }); } catch (_) {}
+            setTimeout(() => { try { conn.close(); } catch (_) {} }, 150);
+          });
+        } catch (_) {}
+      };
+      if (!lobbyOpen) { reject('not_in_lobby'); return; }
+      if (activeMatch) { reject('match_started'); return; }
+      if (net.lobbyPlayers.length >= MAX_LOBBY_PLAYERS || Object.keys(net.guestConns).length >= MAX_LOBBY_PLAYERS - 1) {
+        reject('room_full'); return;
+      }
       const pid = 'g_' + Math.random().toString(36).slice(2, 7);
       const nowOpen = performance.now();
       net.guestConns[pid] = {
-        conn, boost: false, open: false,
+        conn, boost: false, open: false, lastEmoteAt: 0,
         lastHeardAt: nowOpen, lastAckAt: nowOpen, rttEma: 0
       };
 
       conn.on('open', () => {
+        if (net.lobbyPlayers.length >= MAX_LOBBY_PLAYERS || Object.keys(net.guestConns).length > MAX_LOBBY_PLAYERS - 1) {
+          try { conn.send({ t: 'reject', reason: 'room_full' }); } catch (_) {}
+          delete net.guestConns[pid];
+          setTimeout(() => { try { conn.close(); } catch (_) {} }, 150);
+          return;
+        }
         const g = net.guestConns[pid];
         if (g) {
           const t = performance.now();
@@ -592,46 +755,59 @@ export function guestJoinRoom() {
 }
 
 export function handleHostMessage(pid, msg) {
-  if (!msg || !msg.t) return;
+  if (!msg || typeof msg.t !== 'string') return;
   const g = net.guestConns[pid];
-  if (g) {
-    const now = performance.now();
-    g.lastHeardAt = now;
-    if (msg.t === 'ack') {
-      g.lastAckAt = now;
-      if (Number.isInteger(msg.sq) && msg.sq > (g.lastAckedSeq || 0)) {
-        g.lastAckedSeq = msg.sq;
-        const sentAt = net.sentSnapshots[msg.sq];
-        if (Number.isFinite(sentAt)) {
-          const rtt = Math.max(0, now - sentAt);
-          g.rttEma = g.rttEma > 0 ? g.rttEma * 0.7 + rtt * 0.3 : rtt;
-        }
+  if (!g) return;
+  const now = performance.now();
+  g.lastHeardAt = now;
+  if (msg.t === 'ack') {
+    g.lastAckAt = now;
+    if (Number.isInteger(msg.sq) && msg.sq >= 1 && msg.sq <= net.snapshotSeq
+        && msg.sq > (g.lastAckedSeq || 0)
+        && Object.prototype.hasOwnProperty.call(net.sentSnapshots, msg.sq)) {
+      g.lastAckedSeq = msg.sq;
+      const sentAt = net.sentSnapshots[msg.sq];
+      if (Number.isFinite(sentAt)) {
+        const rtt = Math.max(0, now - sentAt);
+        g.rttEma = g.rttEma > 0 ? g.rttEma * 0.7 + rtt * 0.3 : rtt;
       }
-      return;
     }
+    return;
   }
   // 网络波动暂停期间不执行房客操作输入（仅继续处理 ack / 大厅 / 表情等）
   if (net.paused && (msg.t === 'turn' || msg.t === 'sever' || msg.t === 'boost')) return;
+  const lobbyVisible = !!document.getElementById('lobby-overlay') && !document.getElementById('lobby-overlay').classList.contains('hidden');
+  const playing = state.gameState === 'playing';
   if (msg.t === 'join') {
+    if (!lobbyVisible) return;
     const p = net.lobbyPlayers.find(x => x.id === pid);
-    if (p && msg.name) p.name = String(msg.name).slice(0, 10);
+    if (p && typeof msg.name === 'string') {
+      p.name = msg.name.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 10) || '玩家';
+    }
     broadcastLobbyState();
   } else if (msg.t === 'switch_team') {
+    if (!lobbyVisible) return;
     hostSwitchPlayerTeam(pid, msg.team === 'blue' ? 'blue' : 'red');
   } else if (msg.t === 'ready') {
+    if (!lobbyVisible) return;
     const p = net.lobbyPlayers.find(x => x.id === pid);
     if (p) { p.ready = !p.ready; broadcastLobbyState(); }
   } else if (msg.t === 'turn') {
+    if (!playing || !Number.isInteger(msg.dir) || msg.dir < 0 || msg.dir > 3) return;
     const s = state.snakes.find(x => x.controller === pid);
     if (s && s.alive) s.requestTurn(msg.dir, true);
   } else if (msg.t === 'sever') {
+    if (!playing) return;
     const s = state.snakes.find(x => x.controller === pid);
     if (s && s.alive) s.severTail();
   } else if (msg.t === 'emote') {
+    if (!EMOTE_LIST.includes(msg.emoji)) return;
+    if (now - (g.lastEmoteAt || 0) < 600) return;
+    g.lastEmoteAt = now;
     const s = state.snakes.find(x => x.controller === pid);
     if (s) hooks.triggerEmote(s.id, msg.emoji, false);
   } else if (msg.t === 'boost') {
-    if (net.guestConns[pid]) net.guestConns[pid].boost = !!msg.on;
+    g.boost = playing ? !!msg.on : false;
   }
 }
 
@@ -711,42 +887,65 @@ export function broadcastStateToGuest() {
 }
 
 export function handleGuestMessage(msg) {
-  if (!msg || !msg.t) return;
+  if (!msg || typeof msg.t !== 'string') return;
   if (msg.t === 'welcome') {
-    net.myId = msg.yourId;
-    net.roomCode = msg.roomCode;
+    net.myId = String(msg.yourId || '').slice(0, 24);
+    net.roomCode = String(msg.roomCode || '').slice(0, 12);
     document.getElementById('online-entry-status').classList.add('hidden');
     openLobbyScreen();
+  } else if (msg.t === 'reject') {
+    const why = msg.reason === 'room_full' ? '房间已满（最多 6 人）'
+      : msg.reason === 'match_started' ? '比赛已开始，无法中途加入'
+      : '房主未开放大厅，无法加入';
+    leaveLobbyToMenu();
+    showOnlineEntryStatus(why, true);
   } else if (msg.t === 'lobby') {
-    state.teamSize = msg.teamSize || 2;
-    if (msg.fieldSizeKey && msg.fieldSizeKey !== state.fieldSizeKey) setFieldSize(msg.fieldSizeKey);
-    if (msg.fieldTheme && msg.fieldTheme !== state.fieldTheme) setFieldTheme(msg.fieldTheme);
-    net.lobbyPlayers = msg.players || [];
-    if (msg.aiConfig) {
-      aiConfig.blue = { ...msg.aiConfig.blue };
-      aiConfig.red = { ...msg.aiConfig.red };
+    state.teamSize = clampInt(msg.teamSize, 1, 3, 2);
+    if (typeof msg.fieldSizeKey === 'string' && FIELD_PRESETS[msg.fieldSizeKey] && msg.fieldSizeKey !== state.fieldSizeKey) setFieldSize(msg.fieldSizeKey);
+    if (typeof msg.fieldTheme === 'string' && FIELD_THEMES[msg.fieldTheme] && msg.fieldTheme !== state.fieldTheme) setFieldTheme(msg.fieldTheme);
+    net.lobbyPlayers = sanitizeLobbyPlayers(msg.players).slice(0, Math.min(MAX_LOBBY_PLAYERS, state.teamSize * 2));
+    if (msg.aiConfig && typeof msg.aiConfig === 'object') {
+      for (const team of ['blue', 'red']) {
+        const safe = sanitizeAiConfig(msg.aiConfig[team], aiConfig[team]);
+        aiConfig[team].preset = safe.preset;
+        aiConfig[team].iq = safe.iq;
+        aiConfig[team].aggression = safe.aggression;
+        aiConfig[team].boostFreq = safe.boostFreq;
+        aiConfig[team].defense = safe.defense;
+        aiConfig[team].useCode = safe.useCode;
+        aiConfig[team].compiledFn = null;
+        aiConfig[team].lastError = '';
+      }
     }
     renderLobbyUI();
   } else if (msg.t === 'start') {
-    state.teamSize = msg.teamSize || 2;
-    if (msg.fieldSizeKey && msg.fieldSizeKey !== state.fieldSizeKey) setFieldSize(msg.fieldSizeKey);
-    if (msg.fieldTheme && msg.fieldTheme !== state.fieldTheme) setFieldTheme(msg.fieldTheme);
-    net.lobbyPlayers = msg.players || net.lobbyPlayers;
+    state.teamSize = clampInt(msg.teamSize, 1, 3, 2);
+    if (typeof msg.fieldSizeKey === 'string' && FIELD_PRESETS[msg.fieldSizeKey] && msg.fieldSizeKey !== state.fieldSizeKey) setFieldSize(msg.fieldSizeKey);
+    if (typeof msg.fieldTheme === 'string' && FIELD_THEMES[msg.fieldTheme] && msg.fieldTheme !== state.fieldTheme) setFieldTheme(msg.fieldTheme);
+    if (Array.isArray(msg.players)) net.lobbyPlayers = sanitizeLobbyPlayers(msg.players).slice(0, Math.min(MAX_LOBBY_PLAYERS, state.teamSize * 2));
     startGuestMatch();
   } else if (msg.t === 'emote') {
-    hooks.triggerEmote(msg.id, msg.emoji, false);
+    if (EMOTE_LIST.includes(msg.emoji) && (typeof msg.id === 'string' || typeof msg.id === 'number')) hooks.triggerEmote(msg.id, msg.emoji, false);
   } else if (msg.t === 'feed') {
-    hooks.addFeed(msg.msg);
+    hooks.addFeed(String(msg.msg == null ? '' : msg.msg).slice(0, 240));
   } else if (msg.t === 'goal') {
-    hooks.showGoalBanner(msg.team, msg.gi);
+    if (msg.team === 'blue' || msg.team === 'red') hooks.showGoalBanner(msg.team, msg.gi || { total: 0, kills: 0, alive: 0 });
   } else if (msg.t === 'end') {
-    state.scoreBlue = msg.sb; state.scoreRed = msg.sr; state.stats = msg.stats || state.stats;
+    state.scoreBlue = clampInt(msg.sb, 0, 999, state.scoreBlue);
+    state.scoreRed = clampInt(msg.sr, 0, 999, state.scoreRed);
+    if (msg.stats && typeof msg.stats === 'object') {
+      state.stats = {
+        goals: clampInt(msg.stats.goals, 0, 9999, 0),
+        crushes: clampInt(msg.stats.crushes, 0, 9999, 0),
+        poops: clampInt(msg.stats.poops, 0, 9999, 0)
+      };
+    }
     hooks.endMatch();
   } else if (msg.t === 'state') {
     applyGuestSnapshot(msg);
   } else if (msg.t === 'netpause') {
     net.hostNetPaused = !!msg.on;
-    net.hostPauseReason = msg.on ? (msg.reason || '正在等待玩家网络恢复…') : '';
+    net.hostPauseReason = msg.on ? String(msg.reason || '正在等待玩家网络恢复…').slice(0, 120) : '';
     updateGuestPauseState(performance.now());
   } else if (msg.t === 'netresume') {
     net.hostNetPaused = false;
@@ -795,13 +994,13 @@ export function startGuestMatch() {
   hooks.addFeed(`🌐 联机开战！你是${myTeamLabel}！`);
 }
 
-export function applyGuestSnapshot(st) {
+export function applyGuestSnapshot(stRaw) {
+  const st = sanitizeSnapshot(stRaw);
+  if (!st) return;
   const nowState = performance.now();
   // 无序 DataChannel 可能乱序投递旧快照：严格丢弃已应用过的序号，避免旧 np=1 把刚恢复的局面回滚回暂停
-  if (typeof st.sq === 'number') {
-    if (st.sq <= (net.lastAppliedSeq ?? -1)) return;
-    net.lastAppliedSeq = st.sq;
-  }
+  if (st.sq <= (net.lastAppliedSeq ?? -1)) return;
+  net.lastAppliedSeq = st.sq;
   if (state.gameState === 'menu' && st.gs === 'playing') startGuestMatch();
   net.lastStateAt = nowState;
   if (typeof st.np !== 'undefined') {
@@ -837,8 +1036,12 @@ export function applyGuestSnapshot(st) {
     updateShrinkVisuals();
   }
   if (typeof st.gh === 'number' && Math.abs(state.GOAL_HALF_H - st.gh) > 1e-4) {
-    state.GOAL_HALF_H = st.gh;
-    buildStadium();
+    // 限速全场重建，防止异常快照逐包触发重建造成卡顿
+    if (nowState - (net.lastStadiumRebuildAt || 0) >= 500) {
+      state.GOAL_HALF_H = st.gh;
+      net.lastStadiumRebuildAt = nowState;
+      buildStadium();
+    }
   }
 
   ball.x = st.ball[0]; ball.z = st.ball[1];
@@ -915,7 +1118,7 @@ export function applyGuestSnapshot(st) {
     }
   }
 
-  while (state.foods.length > st.foods.length) { scene.remove(state.foods.pop().mesh); }
+  while (state.foods.length > st.foods.length) { disposeFoodMesh(state.foods.pop().mesh); }
   for (let i = 0; i < st.foods.length; i++) {
     const [fx, fz, fv] = st.foods[i];
     const f = state.foods[i];
@@ -933,7 +1136,7 @@ export function applyGuestSnapshot(st) {
     }
   }
 
-  while (state.poops.length > st.poops.length) { scene.remove(state.poops.pop().mesh); }
+  while (state.poops.length > st.poops.length) { disposePoopMesh(state.poops.pop().mesh); }
   for (let i = 0; i < st.poops.length; i++) {
     const [px, pz] = st.poops[i];
     if (!state.poops[i]) {
@@ -947,11 +1150,11 @@ export function applyGuestSnapshot(st) {
     }
   }
 
-  while (state.powerups.length > st.powerups.length) { scene.remove(state.powerups.pop().mesh); }
+  while (state.powerups.length > st.powerups.length) { disposePowerupMesh(state.powerups.pop().mesh); }
   for (let i = 0; i < st.powerups.length; i++) {
     const [px, pz, pid] = st.powerups[i];
     if (!state.powerups[i] || state.powerups[i].spec.id !== pid) {
-      if (state.powerups[i]) scene.remove(state.powerups[i].mesh);
+      if (state.powerups[i]) disposePowerupMesh(state.powerups[i].mesh);
       const spec = POWERUP_TYPES.find(t => t.id === pid) || POWERUP_TYPES[0];
       const g = new THREE.Group();
       const core = new THREE.Mesh(
@@ -981,7 +1184,7 @@ export function applyGuestSnapshot(st) {
   const gBlocks = st.blocks || [];
   while (state.severedBlocks.length > gBlocks.length) {
     const blk = state.severedBlocks.pop();
-    if (blk.mesh) scene.remove(blk.mesh);
+    if (blk.mesh) disposeBlockMesh(blk.mesh);
   }
   for (let i = 0; i < gBlocks.length; i++) {
     const [bx, bz, bry, col] = gBlocks[i];
