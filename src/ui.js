@@ -477,56 +477,61 @@ window.addEventListener('resize', () => {
 
 // ==================== 4-DIRECTION INPUT HANDLING ====================
 
-// 记录当前按住的四向方向键（按最近按下排序）：死亡/暂停等不可控状态结束后，
-// 若方向键仍处于 pressed，需要立刻重新响应，避免玩家必须连打。
+// 键盘方向输入状态队列：press（keydown）入队并把该键放到队尾，release（keyup）从队列移除。
+// 当前生效方向 = 队列中从队尾向前扫描到的第一个属于该玩家的方向键（最近按下优先）。
+// 每次 press / release 都重新评估状态并响应；死亡/暂停等不可控状态结束后也会重新响应队列中仍按住的键。
 const KEY_DIR_MAP = { KeyD: 0, KeyS: 1, KeyA: 2, KeyW: 3, ArrowRight: 0, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 3 };
 const P1_WASD_CODES = new Set(['KeyD', 'KeyS', 'KeyA', 'KeyW']);
 const P2_ARROW_CODES = new Set(['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']);
-const heldDirKeyStack = [];
+const dirKeyQueue = [];
 
-function noteHeldDirKeyDown(code) {
+function noteDirKeyPress(code) {
   if (!(code in KEY_DIR_MAP)) return;
-  const i = heldDirKeyStack.indexOf(code);
-  if (i >= 0) heldDirKeyStack.splice(i, 1);
-  heldDirKeyStack.push(code);
+  const i = dirKeyQueue.indexOf(code);
+  if (i >= 0) dirKeyQueue.splice(i, 1);
+  dirKeyQueue.push(code);
 }
 
-function noteHeldDirKeyUp(code) {
-  const i = heldDirKeyStack.indexOf(code);
-  if (i >= 0) heldDirKeyStack.splice(i, 1);
+function noteDirKeyRelease(code) {
+  const i = dirKeyQueue.indexOf(code);
+  if (i >= 0) dirKeyQueue.splice(i, 1);
 }
 
 function getHeldDirForP1() {
   const allowArrows = state.controlMode !== '2p';
-  for (let i = heldDirKeyStack.length - 1; i >= 0; i--) {
-    const code = heldDirKeyStack[i];
+  for (let i = dirKeyQueue.length - 1; i >= 0; i--) {
+    const code = dirKeyQueue[i];
     if (P1_WASD_CODES.has(code) || (allowArrows && P2_ARROW_CODES.has(code))) return KEY_DIR_MAP[code];
   }
   return null;
 }
 
 function getHeldDirForP2() {
-  for (let i = heldDirKeyStack.length - 1; i >= 0; i--) {
-    if (P2_ARROW_CODES.has(heldDirKeyStack[i])) return KEY_DIR_MAP[heldDirKeyStack[i]];
+  for (let i = dirKeyQueue.length - 1; i >= 0; i--) {
+    if (P2_ARROW_CODES.has(dirKeyQueue[i])) return KEY_DIR_MAP[dirKeyQueue[i]];
   }
   return null;
 }
 
-// 从不可控（死亡等待复活 / 暂停 / 进球回放等）切回可操作的第一帧：
-// 重新应用仍按住的方向键，覆盖本地 1P/2P、联机房主与房客预测。
-let trackedP1Snake = null, p1WasActionable = false;
-let trackedP2Snake = null, p2WasActionable = false;
-let trackedGuestSnake = null, guestWasActionable = false;
+// 响应队列中的当前按键状态：按键变化（press/release）或从不可控（死亡等待复活 / 暂停 / 进球回放等）
+// 切回可操作的第一帧，若当前生效方向发生变化，立即把方向交给蛇的操舵请求。
+// 覆盖本地 1P/2P、联机房主与房客预测。
+let trackedP1Snake = null, p1WasActionable = false, p1AppliedDir = null;
+let trackedP2Snake = null, p2WasActionable = false, p2AppliedDir = null;
+let trackedGuestSnake = null, guestWasActionable = false, guestAppliedDir = null;
 
 export function syncHeldTurnOnRespawn() {
   const activePlay = state.gameState === 'playing' && !(state.controlMode === 'online' && net.paused);
   if (state.controlMode === 'online' && net.role === 'guest') {
     const me = state.snakes.find(s => s.controller === net.myId) || null;
-    if (me !== trackedGuestSnake) { trackedGuestSnake = me; guestWasActionable = false; }
+    if (me !== trackedGuestSnake) { trackedGuestSnake = me; guestWasActionable = false; guestAppliedDir = null; }
     const actionable = activePlay && !!(me && me.alive);
-    if (actionable && !guestWasActionable) {
-      const d = getHeldDirForP1();
-      if (d !== null) triggerLocalTurn(d);
+    const heldDir = actionable ? getHeldDirForP1() : null;
+    if (actionable && heldDir !== null && (heldDir !== guestAppliedDir || !guestWasActionable)) {
+      triggerLocalTurn(heldDir);
+      guestAppliedDir = heldDir;
+    } else if (heldDir === null) {
+      guestAppliedDir = null;
     }
     guestWasActionable = actionable;
     return;
@@ -534,17 +539,23 @@ export function syncHeldTurnOnRespawn() {
   const p1CtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
   const p1 = state.snakes.find(s => s.controller === p1CtrlId) || null;
   const p2 = state.controlMode === '2p' ? (state.snakes.find(s => s.controller === 'p2') || null) : null;
-  if (p1 !== trackedP1Snake) { trackedP1Snake = p1; p1WasActionable = false; }
-  if (p2 !== trackedP2Snake) { trackedP2Snake = p2; p2WasActionable = false; }
+  if (p1 !== trackedP1Snake) { trackedP1Snake = p1; p1WasActionable = false; p1AppliedDir = null; }
+  if (p2 !== trackedP2Snake) { trackedP2Snake = p2; p2WasActionable = false; p2AppliedDir = null; }
   const p1Actionable = activePlay && !!(p1 && p1.alive);
   const p2Actionable = activePlay && !!(p2 && p2.alive);
-  if (p1Actionable && !p1WasActionable) {
-    const d = getHeldDirForP1();
-    if (d !== null) triggerLocalTurn(d);
+  const p1HeldDir = p1Actionable ? getHeldDirForP1() : null;
+  if (p1Actionable && p1HeldDir !== null && (p1HeldDir !== p1AppliedDir || !p1WasActionable)) {
+    triggerLocalTurn(p1HeldDir);
+    p1AppliedDir = p1HeldDir;
+  } else if (p1HeldDir === null) {
+    p1AppliedDir = null;
   }
-  if (p2Actionable && !p2WasActionable) {
-    const d = getHeldDirForP2();
-    if (d !== null && p2) p2.requestTurn(d, true);
+  const p2HeldDir = p2Actionable ? getHeldDirForP2() : null;
+  if (p2Actionable && p2HeldDir !== null && (p2HeldDir !== p2AppliedDir || !p2WasActionable)) {
+    if (p2) p2.requestTurn(p2HeldDir, true);
+    p2AppliedDir = p2HeldDir;
+  } else if (p2HeldDir === null) {
+    p2AppliedDir = null;
   }
   p1WasActionable = p1Actionable;
   p2WasActionable = p2Actionable;
@@ -563,7 +574,7 @@ window.addEventListener('keydown', e => {
   if (typingInField) return;
   const wasDown = !!keys[e.code];
   keys[e.code] = true;
-  if (!wasDown) noteHeldDirKeyDown(e.code);
+  if (!wasDown) noteDirKeyPress(e.code);
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     if (state.gameState === 'playing') e.preventDefault();
   }
@@ -588,43 +599,28 @@ window.addEventListener('keydown', e => {
     }
   }
 
-  // Immediate crisp turn & Shift Tail-Sever on fresh keydown (zero pump delay, with guest prediction)
+  // Fresh keydown 立即触发断尾；方向键统一由按键状态队列（press/release）响应
   if (state.gameState === 'playing' && !e.repeat) {
     if (state.controlMode === 'online' && net.role === 'guest') {
-      let gDir = null;
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') gDir = 0;
-      else if (e.code === 'KeyS' || e.code === 'ArrowDown') gDir = 1;
-      else if (e.code === 'KeyA' || e.code === 'ArrowLeft') gDir = 2;
-      else if (e.code === 'KeyW' || e.code === 'ArrowUp') gDir = 3;
-      if (gDir !== null) triggerLocalTurn(gDir);
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') triggerLocalSever();
     } else {
       const allowArrowsP1 = (state.controlMode === '1p' || (state.controlMode === 'online' && net.role === 'host'));
-      if (e.code === 'KeyD' || (allowArrowsP1 && e.code === 'ArrowRight')) triggerLocalTurn(0);
-      else if (e.code === 'KeyS' || (allowArrowsP1 && e.code === 'ArrowDown')) triggerLocalTurn(1);
-      else if (e.code === 'KeyA' || (allowArrowsP1 && e.code === 'ArrowLeft')) triggerLocalTurn(2);
-      else if (e.code === 'KeyW' || (allowArrowsP1 && e.code === 'ArrowUp')) triggerLocalTurn(3);
-      else if (e.code === 'ShiftLeft' || (allowArrowsP1 && e.code === 'ShiftRight')) triggerLocalSever();
-
-      if (state.controlMode === '2p') {
+      if (e.code === 'ShiftLeft' || (allowArrowsP1 && e.code === 'ShiftRight')) triggerLocalSever();
+      if (state.controlMode === '2p' && e.code === 'ShiftRight') {
         const p2 = state.snakes.find(s => s.controller === 'p2');
-        if (p2 && p2.alive) {
-          if (e.code === 'ArrowRight') p2.requestTurn(0, true);
-          else if (e.code === 'ArrowDown') p2.requestTurn(1, true);
-          else if (e.code === 'ArrowLeft') p2.requestTurn(2, true);
-          else if (e.code === 'ArrowUp') p2.requestTurn(3, true);
-          else if (e.code === 'ShiftRight') p2.severTail();
-        }
+        if (p2 && p2.alive) p2.severTail();
       }
     }
   }
 
+  syncHeldTurnOnRespawn();
   updateBoostKeys();
 });
 
 window.addEventListener('keyup', e => {
   keys[e.code] = false;
-  noteHeldDirKeyUp(e.code);
+  noteDirKeyRelease(e.code);
+  syncHeldTurnOnRespawn();
   updateBoostKeys();
 });
 
