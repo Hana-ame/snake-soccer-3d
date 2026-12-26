@@ -48,15 +48,7 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            artifact: macos-arm64-dmg
-          - target: x86_64-apple-darwin
-            artifact: macos-x64-dmg
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,16 +58,16 @@ jobs:
         with:
           node-version: 20
 
-      - name: Setup Rust stable with macOS targets
+      - name: Setup Rust stable with universal macOS targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-          key: macos-${{ matrix.target }}
+          key: macos-universal
 
       - name: Install dependencies & stage offline dist/
         run: |
@@ -101,14 +93,14 @@ jobs:
           iconutil -c icns "$ICONSET" -o src-tauri/icons/icon.icns
           ls -l src-tauri/icons/icon.icns
 
-      - name: Build macOS DMG (${{ matrix.target }})
-        run: npx tauri build --target ${{ matrix.target }} --bundles dmg
+      - name: Build universal macOS DMG (Apple Silicon + Intel)
+        run: npx tauri build --target universal-apple-darwin --bundles dmg
 
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          name: macos-universal-dmg
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
   release:
@@ -140,7 +132,7 @@ jobs:
             Windows 与 macOS 桌面版安装包（与 GitHub Pages 网页版同源，支持 PeerJS 跨平台联机）。
 
             - Windows：`*-setup.exe` 为 NSIS 安装包，`snake-soccer-3d.exe` 为免安装便携版；首次联机时若弹出 Windows 防火墙提示，请点击允许。
-            - macOS：`*_aarch64.dmg` 适用于 Apple Silicon（M1/M2/M3/M4），`*_x64.dmg` 适用于 Intel Mac。安装包未做 Apple 开发者签名/公证，首次打开请右键 App 选择“打开”，或执行 `xattr -dr com.apple.quarantine "/Applications/Snake Soccer 3D.app"`。
+            - macOS：`*_universal.dmg` 为通用二进制包，同时支持 Apple Silicon（M 系列）与 Intel Mac。安装包未做 Apple 开发者签名/公证，首次打开请右键 App 选择“打开”，或执行 `xattr -dr com.apple.quarantine "/Applications/Snake Soccer 3D.app"`。
           files: release-assets/*
           fail_on_unmatched_files: true
           draft: false
