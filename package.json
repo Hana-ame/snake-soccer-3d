@@ -7,11 +7,18 @@
   "scripts": {
     "dev:web": "npx serve .",
     "prepare:tauri": "node scripts/prepare-tauri-dist.mjs",
+    "prepare:android": "node scripts/prepare-android-www.mjs",
+    "cap:sync": "npm run prepare:android && cap sync android",
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build"
   },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2"
+  },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
     "@tauri-apps/cli": "^2.2.0"
   }
 }

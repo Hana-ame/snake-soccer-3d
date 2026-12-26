@@ -396,6 +396,8 @@ export function updateGuestBallRing(b) {
 // 弹柱避让、自咬挡停与缩圈边界钳制（导出供回归测试直接调用）
 export function stepGuestLocalSnake(s, dt) {
   const spd = s.currentSpeed || SNAKE_BASE_SPEED;
+  if (s.severGhostTimer > 0) s.severGhostTimer = Math.max(0, s.severGhostTimer - dt);
+  const severGhost = s.severGhostTimer > 0;
   const pad = SNAKE_HEAD_R + 0.15;
   const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
   const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
@@ -415,16 +417,18 @@ export function stepGuestLocalSnake(s, dt) {
     const dd = FINE_DIRS[hidx];
     let nextX = Math.max(-boundW + pad, Math.min(boundW - pad, s.x + dd.x * subDist));
     let nextZ = Math.max(-boundH + pad, Math.min(boundH - pad, s.z + dd.z * subDist));
-    for (const bmp of state.bumpers) {
-      const bdx = nextX - bmp.x, bdz = nextZ - bmp.z;
-      const bdist = Math.hypot(bdx, bdz);
-      const minD = bmp.r + SNAKE_HEAD_R + 0.08;
-      if (bdist < minD && bdist > 1e-5) {
-        nextX = bmp.x + (bdx / bdist) * minD;
-        nextZ = bmp.z + (bdz / bdist) * minD;
+    if (!severGhost) {
+      for (const bmp of state.bumpers) {
+        const bdx = nextX - bmp.x, bdz = nextZ - bmp.z;
+        const bdist = Math.hypot(bdx, bdz);
+        const minD = bmp.r + SNAKE_HEAD_R + 0.08;
+        if (bdist < minD && bdist > 1e-5) {
+          nextX = bmp.x + (bdx / bdist) * minD;
+          nextZ = bmp.z + (bdz / bdist) * minD;
+        }
       }
+      if (s.hitsOwnBody(nextX, nextZ)) { nextX = s.x; nextZ = s.z; }
     }
-    if (s.hitsOwnBody(nextX, nextZ)) { nextX = s.x; nextZ = s.z; }
     if (Math.hypot(nextX - s.x, nextZ - s.z) > 1e-6) {
       if (s.points.length > 0 && hidx !== s.lastPathHeading) {
         s.points[0] = { x: s.x, z: s.z };

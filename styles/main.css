@@ -45,7 +45,7 @@
       align-items: center;
       justify-content: center;
       padding: 1rem;
-      pointer-events: none;
+      pointer-events: auto;
       background: radial-gradient(circle at 50% 45%, rgba(2, 6, 23, 0.30) 0%, rgba(2, 6, 23, 0.56) 70%);
       backdrop-filter: blur(2px);
       -webkit-backdrop-filter: blur(2px);

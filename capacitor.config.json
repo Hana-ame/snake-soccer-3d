@@ -1,0 +1,11 @@
+{
+  "appId": "com.hanaame.snakesoccer3d",
+  "appName": "蛇球大战3D",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

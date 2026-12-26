@@ -110,9 +110,10 @@ export class SoundFX {
         lfoGain.connect(o1.frequency);
         lfoGain.connect(o2.frequency);
         o1.connect(g); o2.connect(g); g.connect(this.ctx.destination);
+        // 哨声峰值从 0.17 降到 0.06：高频双振荡器叠加时 0.17 过于刺耳，降低约 9dB 保留音色但更柔和
         g.gain.setValueAtTime(0.0001, now + t);
-        g.gain.exponentialRampToValueAtTime(0.17, now + t + 0.018);
-        g.gain.setValueAtTime(0.17, now + t + d - 0.045);
+        g.gain.exponentialRampToValueAtTime(0.06, now + t + 0.018);
+        g.gain.setValueAtTime(0.06, now + t + d - 0.045);
         g.gain.exponentialRampToValueAtTime(0.0001, now + t + d);
         o1.start(now + t); o2.start(now + t); lfo.start(now + t);
         o1.stop(now + t + d + 0.03);

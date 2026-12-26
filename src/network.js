@@ -107,7 +107,8 @@ export function resetNetHealth() {
   net.pauseStartedAt = 0;
   net.pauseShownSec = -1;
   net.snapshotSeq = 0;
-  net.sentSnapshots = {};
+  net.sentSnapshots = Object.create(null);
+  net.lastAppliedSeq = -1;
   net.lastStateAt = now;
   net.hostNetPaused = false;
   net.hostPauseReason = '';
@@ -168,10 +169,14 @@ function updateHostNetHealth(now) {
   }
   const entries = Object.entries(net.guestConns).filter(([, g]) => g.open);
   if (entries.length === 0) {
-    if (net.paused) { net.paused = false; net.pauseReason = ''; net.pauseStartedAt = 0; net.pauseShownSec = -1; }
+    // 只有在「暂停中」恢复为无房客时才重置模拟时钟；常规无房客路径（1v1 房客离开/单人开局）
+    // 不能每帧清空 simLastTime/simAccumulator，否则房主模拟会被永久冻结。
+    if (net.paused) {
+      net.paused = false; net.pauseReason = ''; net.pauseStartedAt = 0; net.pauseShownSec = -1;
+      state.simLastTime = performance.now();
+      state.simAccumulator = 0;
+    }
     net.resumeStableSince = 0;
-    state.simLastTime = performance.now();
-    state.simAccumulator = 0;
     syncNetPauseUI();
     return;
   }
@@ -316,10 +321,19 @@ export function openLobbyScreen() {
 export function leaveLobbyToMenu() {
   destroyPeer();
   state.controlMode = '1p';
+  state.gameState = 'menu';
   document.getElementById('lobby-overlay').classList.add('hidden');
   document.getElementById('lobby-overlay').classList.remove('flex');
   document.getElementById('menu-overlay').classList.remove('hidden');
   document.getElementById('online-entry-status').classList.add('hidden');
+  const npOverlay = document.getElementById('net-pause-overlay');
+  if (npOverlay) npOverlay.classList.remove('show');
+}
+
+function escapeLobbyHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, ch => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
 }
 
 export function renderLobbyUI() {
@@ -343,7 +357,7 @@ export function renderLobbyUI() {
           isMe ? 'bg-white/15 border border-white/30' : 'bg-white/5 border border-white/10'
         }">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="text-xs font-black text-white truncate">${p.isHost ? '👑 ' : ''}${p.name}</span>
+            <span class="text-xs font-black text-white truncate">${p.isHost ? '👑 ' : ''}${escapeLobbyHtml(String(p.name || '玩家').slice(0, 12))}</span>
             ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-sky-500/30 text-sky-200 text-[10px] font-bold">你</span>' : ''}
           </div>
           <span class="text-[11px] font-bold shrink-0 ${p.isHost || p.ready ? 'text-emerald-300' : 'text-amber-300'}">
@@ -585,10 +599,13 @@ export function handleHostMessage(pid, msg) {
     g.lastHeardAt = now;
     if (msg.t === 'ack') {
       g.lastAckAt = now;
-      const sentAt = net.sentSnapshots[msg.sq];
-      if (sentAt !== undefined) {
-        const rtt = Math.max(0, now - sentAt);
-        g.rttEma = g.rttEma > 0 ? g.rttEma * 0.7 + rtt * 0.3 : rtt;
+      if (Number.isInteger(msg.sq) && msg.sq > (g.lastAckedSeq || 0)) {
+        g.lastAckedSeq = msg.sq;
+        const sentAt = net.sentSnapshots[msg.sq];
+        if (Number.isFinite(sentAt)) {
+          const rtt = Math.max(0, now - sentAt);
+          g.rttEma = g.rttEma > 0 ? g.rttEma * 0.7 + rtt * 0.3 : rtt;
+        }
       }
       return;
     }
@@ -682,6 +699,7 @@ export function broadcastStateToGuest() {
       l: Math.round(s.bodyLength * 10) / 10,
       sp: Math.round((s.currentSpeed || SNAKE_BASE_SPEED) * 10) / 10,
       iv: s.invulnTimer > 0 ? Math.round(s.invulnTimer * 10) / 10 : 0,
+      sg: s.severGhostTimer > 0 ? Math.round(s.severGhostTimer * 100) / 100 : 0,
       rt: s.respawnTimer > 0 ? Math.round(s.respawnTimer * 10) / 10 : 0,
       bf: [Math.round(s.buffs.power * 10) / 10, Math.round(s.buffs.shield * 10) / 10, Math.round(s.buffs.magnet * 10) / 10],
       pts: s.points.map(p => [Math.round(p.x * 100) / 100, Math.round(p.z * 100) / 100])
@@ -778,13 +796,21 @@ export function startGuestMatch() {
 }
 
 export function applyGuestSnapshot(st) {
+  const nowState = performance.now();
+  // 无序 DataChannel 可能乱序投递旧快照：严格丢弃已应用过的序号，避免旧 np=1 把刚恢复的局面回滚回暂停
+  if (typeof st.sq === 'number') {
+    if (st.sq <= (net.lastAppliedSeq ?? -1)) return;
+    net.lastAppliedSeq = st.sq;
+  }
   if (state.gameState === 'menu' && st.gs === 'playing') startGuestMatch();
-  net.lastStateAt = performance.now();
+  net.lastStateAt = nowState;
   if (typeof st.np !== 'undefined') {
     net.hostNetPaused = !!st.np;
     net.hostPauseReason = st.np ? (st.npr || '正在等待玩家网络恢复…') : '';
   }
-  if (typeof st.sq === 'number' && (net.lastAckSentSeq < 0 || st.sq - net.lastAckSentSeq >= NET_ACK_EVERY)) {
+  // 暂停/断流等待期间房主降到 20Hz 快照，每 4 帧才 ack 会超过 NET_STALL_MS 导致恢复活锁；暂停时每帧都回 ack
+  const ackEvery = (st.np || net.localStallPause || net.hostNetPaused) ? 1 : NET_ACK_EVERY;
+  if (typeof st.sq === 'number' && (net.lastAckSentSeq < 0 || st.sq - net.lastAckSentSeq >= ackEvery)) {
     net.lastAckSentSeq = st.sq;
     sendToHost({ t: 'ack', sq: st.sq });
   }
@@ -875,6 +901,7 @@ export function applyGuestSnapshot(st) {
     s.bodyLength = sn.l;
     s.currentSpeed = sn.sp;
     s.invulnTimer = sn.iv;
+    s.severGhostTimer = sn.sg || 0;
     s.respawnTimer = sn.rt;
     s.buffs.power = sn.bf[0];
     s.buffs.shield = sn.bf[1];

@@ -2,7 +2,7 @@
 import {
   DIRS, SNAKE_BASE_SPEED, SNAKE_BOOST_SPEED, SNAKE_HEAD_R, SNAKE_BODY_R, SNAKE_HEAD_CENTER_Y,
   RADIAL_SEGS, START_BODY_LEN, MIN_BOOST_LEN, MAX_BODY_LEN,
-  BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES,
+  BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES, SEVER_GHOST_TIME, SEVER_DASH_TIME,
   DIR_COUNT, DIR_STEP, TURN_RADIUS, TURN_MAX_ANGLE, FINE_DIRS,
   fineIndexFromCardinal, cardinalFromFine, fineAngleDiff
 } from './config.js';
@@ -291,6 +291,7 @@ export class Snake {
     this.kickImmunity = 0;
     this.boostPoopTimer = 0;
     this.severCooldown = 0;
+    this.severGhostTimer = 0;
     this.dashTimer = 0;
     this.boosting = false;
     this.buffs = { power: 0, shield: 0, magnet: 0 };
@@ -324,6 +325,8 @@ export class Snake {
     this.invulnTimer = 0.8;
     this.kickImmunity = 0;
     this.boosting = false;
+    this.severGhostTimer = 0;
+    this.dashTimer = 0;
     this.boostPoopTimer = 0;
     this.buffs = { power: 0, shield: 0, magnet: 0 };
     this.bodyLength = preservedLen;
@@ -626,8 +629,11 @@ export class Snake {
     }
     this.bodyLength = keepLen;
     this.trimPolylineToLength();
-    this.invulnTimer = Math.max(this.invulnTimer, 0.55);
-    this.dashTimer = 0.55;
+    // 断尾穿障：冲刺期间无视一切障碍（含自己的身体、弹柱、大便、断尾块与其他蛇），
+    // 避免在包围圈/狭窄角落断尾后仍被自己或障碍卡死；结束时若仍重叠则按正常规则处理。
+    this.severGhostTimer = SEVER_GHOST_TIME;
+    this.invulnTimer = Math.max(this.invulnTimer, SEVER_GHOST_TIME);
+    this.dashTimer = SEVER_DASH_TIME;
     this.severCooldown = 6.0;
     sfx.play('powerup');
     spawnParticles(this.x, 1.0, this.z, 0xfacc15, 12, 9);
@@ -682,6 +688,7 @@ export class Snake {
     if (this.aiTurnCooldown > 0) this.aiTurnCooldown -= dt;
     if (this.aiThinkTimer > 0) this.aiThinkTimer -= dt;
     if (this.severCooldown > 0) this.severCooldown -= dt;
+    if (this.severGhostTimer > 0) this.severGhostTimer = Math.max(0, this.severGhostTimer - dt);
     if (this.dashTimer > 0) this.dashTimer -= dt;
 
     for (const k of ['power', 'shield', 'magnet']) {
@@ -776,21 +783,24 @@ export class Snake {
       let nextX = Math.max(-boundW + pad, Math.min(boundW - pad, this.x + dd.x * subDist));
       let nextZ = Math.max(-boundH + pad, Math.min(boundH - pad, this.z + dd.z * subDist));
 
-      // Keep snakes out of pinball bumper pillars
-      for (const bmp of state.bumpers) {
-        const dx = nextX - bmp.x, dz = nextZ - bmp.z;
-        const dist = Math.hypot(dx, dz);
-        const minD = bmp.r + SNAKE_HEAD_R + 0.08;
-        if (dist < minD && dist > 1e-5) {
-          nextX = bmp.x + (dx / dist) * minD;
-          nextZ = bmp.z + (dz / dist) * minD;
+      // Keep snakes out of pinball bumper pillars（断尾穿障期间直接穿过弹柱）
+      if (this.severGhostTimer <= 0) {
+        for (const bmp of state.bumpers) {
+          const dx = nextX - bmp.x, dz = nextZ - bmp.z;
+          const dist = Math.hypot(dx, dz);
+          const minD = bmp.r + SNAKE_HEAD_R + 0.08;
+          if (dist < minD && dist > 1e-5) {
+            nextX = bmp.x + (dx / dist) * minD;
+            nextZ = bmp.z + (dz / dist) * minD;
+          }
         }
       }
 
       // 自咬保护（玩家控制的蛇：p1 / p2 / 联机玩家）：禁止咬到自己——下一步会压到自己蛇身时，
       // 参照撞边一样原地停下（位置不推进），航向仍可在后续子步继续打方向，转开后就能走；不会死亡。
       // AI 蛇不在此列，自咬照常死亡（由 physics.js 负责判定）。
-      if (this.controller !== 'ai' && this.hitsOwnBody(nextX, nextZ)) {
+      // 断尾穿障期间同样直接穿过自己的身体（否则被自己围住时断尾也会原地卡死）。
+      if (this.severGhostTimer <= 0 && this.controller !== 'ai' && this.hitsOwnBody(nextX, nextZ)) {
         nextX = this.x;
         nextZ = this.z;
       }

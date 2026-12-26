@@ -64,6 +64,10 @@ export const MAX_BODY_LEN = 26.0;
 export const BOOST_SHRINK_RATE = 2.1;
 export const POOP_INTERVAL = 0.52;
 
+// 断尾求生：冲刺期间进入「断尾穿障」状态，无视一切障碍（含自己的身体、弹柱、大便、断尾块、其他蛇）
+export const SEVER_GHOST_TIME = 0.65;
+export const SEVER_DASH_TIME = 0.55;
+
 // 足球纯物理参数
 export const BALL_BASE_R = 1.35;
 export const BALL_LINEAR_DRAG = 0.60;
