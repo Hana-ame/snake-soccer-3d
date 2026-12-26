@@ -48,6 +48,38 @@
 - **玩家红蛇颜色修正**：本地玩家红方蛇（1P 选红、2P 红方、联机红方房主/房客）蛇头/蛇身/断尾块/地面光环/头顶箭头统一为明确红色 `0xf43f5e`，左上角状态圆点与屏外「你」指示箭头也随红方变红（修正之前偏粉的 `0xfb7185` 与黄色光环/箭头/UI 指示）；本地蓝方仍为 `0x0ea5e9`。
 - **版本立即生效**：Service Worker 同源静态资源改为网络优先（断网回退缓存），并在新 SW 接管后自动刷新一次页面，避免旧缓存导致新版本延迟一版才可见。
 
+## 🎯 进球动态得分
+
+进球分值不再固定 `+5`，而是由**这粒球本次存活期间**的「击杀蛇数」和「存活时间」共同决定，数值集中在 `src/config.js`：
+
+| 项目 | 规则 | 配置常量 |
+|---|---|---|
+| 基础分 | 每次进球固定 +5 | `GOAL_BASE_POINTS = 5` |
+| 击杀加成 | 这粒球每碾死 1 条蛇 +2（只算真正死亡；护盾抵消不算） | `GOAL_KILL_BONUS = 2` |
+| 存活加成 | 这粒球本次存活每满 10 秒 +1（向下取整，不足 10 秒的部分不计） | `GOAL_ALIVE_SECONDS_PER_POINT = 10` |
+
+公式：`进球分 = 5 + kills × 2 + floor(aliveTime / 10)`，由 `src/physics.js` 的 `calcGoalPoints()` 计算。
+
+- 示例：击杀 3 条蛇、存活 25.3 秒 → `5 + 6 + 2 = 13` 分；击杀 0、存活 9.9 秒 → `5` 分。
+- 击杀统计：`resolveCollisions` 中球碾死蛇时，只有蛇真正 `die()` 死亡才给该球 `kills + 1`；护盾触发抵消（蛇存活）不计入。
+- 存活计时：`stepSingleBall` 在活跃比赛步进（`checkGoal === true`）时累加 `aliveTime`；进球回放/暂停阶段（`checkGoal === false`）不计时。
+- 清零时机：每次重新发球都会把该球的 `kills` 与 `aliveTime` 清零——进球后 `ball.reset()`、出界立即回中 `resetOutOfBoundsBall()`、静止 6.5 秒回中、双球 `activateDoubleBall()` 重新激活、`extraBall.deactivate()`。
+- 双球独立：主球 `ball` 与双球金球 `extraBall` 各有一份 `kills / aliveTime`；金球进球按金球自己的数据计分，不串用主球数据。
+- 展示：进球横幅 `#banner-sub` 与事件播报显示明细，如 `蓝队 破门得分 +13!（击杀3 +6 · 存活25秒 +2）`，其中括号内依次是击杀加成与存活加成。
+- 联机同步：房主在 `goal` 消息里附带 `gi` 明细（`total/base/kills/killPts/alive/timePts`），房客在 `src/network.js` 收到后把 `msg.gi` 传给 `showGoalBanner()` 显示同一分数；总分仍由房主快照 `sb/sr` 同步。
+- 实现位置：`src/config.js`（三个常量）、`src/state.js`（`ball` / `extraBall` 的 `kills`、`aliveTime` 与重置）、`src/physics.js`（计时、击杀计数、`calcGoalPoints`、`onGoalScored`、`showGoalBanner`）、`src/network.js`（`goal.gi`）、`index.html`（规则卡与横幅默认文案）。
+- 验证：`E:\snake-soccer-test\verify-ice-dynamic.mjs` 覆盖公式、护盾不计数、碾压击杀 +1、暂停不计时、出界清零、金球独立统计、guest 横幅明细、`ball.reset()` 清零。
+
+## 🧊 冰面球场（视觉重置）
+
+原冰面主题的条纹是 `#bae6fd` / `#e0f2fe` 浅色，叠加场景半球光 + 平行光后在画面上过曝成一片白，白线、蓝蛇、足球、绿/金食物全部糊在一起。现已重置为深夜冰面配色（`src/scene.js` `createPitchTexture()`）：
+
+- 条纹底色：`#0d3349` / `#12435e`（深冰蓝）；
+- 场地线、中圈与点球点统一用浅冰蓝 `rgba(224,242,254,0.86)` / `#e0f2fe`，在深底上清晰可见；
+- 冰面装饰：低对比霜点（`rgba(224,242,254,0.045)`，900 点）+ 浅冰蓝细划痕（`rgba(186,230,253,0.22)`，45 条）；
+- 两侧禁区渐变透明度 0.24 → 0.32，蓝/红阵营区在深底上可辨；
+- 仅影响 `ice` 主题，经典绿茵与弹球台配色保持不变。改前/改后对比截图：`E:\snake-soccer-test\shots\ice-before.png`、`ice-after.png`。
+
 ## 🐍 四向锁定 + 真实转弯半径（转向途中切削球）
 蛇的稳态行进方向始终锁定在四向（右/下/左/上，`DIRS` / `controller` 输入与 AI 意图都是四向），不会沿任意角度直线走；换向不是瞬间 90° 甩头，而是按固定转弯半径走真实圆弧（`src/entities.js` `update` / `requestTurn` / `requestSteer`，参数在 `src/config.js`）：
 
