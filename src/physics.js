@@ -6,7 +6,7 @@ import {
   BALL_GRAVITY, BALL_AIR_DRAG, BALL_GROUND_RESTITUTION, BALL_BOUNCE_MIN_VY,
   BALL_SNAKE_FRICTION, BALL_BALL_FRICTION, MAGNUS_COEFF, BALL_SPIN_DECAY, BALL_SPIN_MAX,
   GOAL_HEIGHT, CAGE_HEIGHT, WALL_THICKNESS, NET_THICKNESS, BUMPER_HEIGHT, SNAKE_HEAD_CENTER_Y,
-  BUMPER_RESTITUTION, BLOCK_RESTITUTION, LASER_RESTITUTION,
+  BUMPER_RESTITUTION, LASER_RESTITUTION,
   GOAL_BASE_POINTS, GOAL_KILL_BONUS, GOAL_ALIVE_SECONDS_PER_POINT
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
@@ -422,8 +422,8 @@ export function stepBallPhysics(dt, checkGoal) {
 export function resolveCollisions(dt) {
   const activeBalls = extraBall.active ? [ball, extraBall] : [ball];
 
-  // 球 vs 断尾身体块：带绕 Y 旋转的 3D OBB 最近点解算三维法线，接触瞬间按 BLOCK_RESTITUTION 做真实法向反弹，
-// 随后球把路障击碎移除（路障不会随时间过期，但会被球撞碎；蛇撞路障判死且路障保留）
+  // 球 vs 断尾身体块：路障不对球产生任何物理效果（不反弹、不推出、不改变球的位置/速度/自转），
+  // 球接触即单纯把路障破坏移除；路障本身仍不随时间消失。
   for (const b of activeBalls) {
     for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
       const blk = state.severedBlocks[i];
@@ -439,26 +439,7 @@ export function resolveCollisions(dt) {
       const bdx = lx - qx, bdy = ly - qy, bdz = lz - qz;
       const d2 = bdx * bdx + bdy * bdy + bdz * bdz;
       if (d2 < b.r * b.r) {
-        let lnx, lny, lnz, pen;
-        if (d2 > 1e-10) {
-          const d = Math.sqrt(d2);
-          lnx = bdx / d; lny = bdy / d; lnz = bdz / d; pen = b.r - d;
-        } else {
-          const pxl = lx + 0.56, pxr = 0.56 - lx, pyl = ly + 0.46, pyr = 0.46 - ly, pzl = lz + 0.56, pzr = 0.56 - lz;
-          const m = Math.min(pxl, pxr, pyl, pyr, pzl, pzr);
-          if (m === pxl) { lnx = -1; lny = 0; lnz = 0; pen = pxl + b.r; }
-          else if (m === pxr) { lnx = 1; lny = 0; lnz = 0; pen = pxr + b.r; }
-          else if (m === pyl) { lnx = 0; lny = -1; lnz = 0; pen = pyl + b.r; }
-          else if (m === pyr) { lnx = 0; lny = 1; lnz = 0; pen = pyr + b.r; }
-          else if (m === pzl) { lnx = 0; lny = 0; lnz = -1; pen = pzl + b.r; }
-          else { lnx = 0; lny = 0; lnz = 1; pen = pzr + b.r; }
-        }
-        // 局部法线 → 世界法线（绕 Y 逆旋转）
-        _hit.nx = c * lnx + s * lnz;
-        _hit.ny = lny;
-        _hit.nz = -s * lnx + c * lnz;
-        _hit.pen = pen;
-        applyHitResponse(b, BLOCK_RESTITUTION);
+        // 只销毁路障：不调用任何碰撞响应，球保持原位置、速度与三维自转
         if (blk.mesh) disposeBlockMesh(blk.mesh);
         state.severedBlocks.splice(i, 1);
         sfx.play('bounce');
@@ -549,9 +530,11 @@ export function resolveCollisions(dt) {
       }
     }
 
-    // 1b. Snake hitting severed-tail obstacle dies!（蛇头球体 vs 带绕 Y 旋转的路障 OBB 的真实 3D 最近点判定）
-    if (s.invulnTimer <= 0 && s.buffs.shield <= 0) {
-      for (const blk of state.severedBlocks) {
+    // 1b. Eating severed-tail obstacle = like poop: obstacle disappears, snake dies (shield can absorb via die())
+    //     （蛇头球体 vs 带绕 Y 旋转的路障 OBB 的真实 3D 最近点判定）
+    if (s.invulnTimer <= 0) {
+      for (let i = state.severedBlocks.length - 1; i >= 0; i--) {
+        const blk = state.severedBlocks[i];
         if (blk.ownerId === s.id && blk.safeTimer > 0) continue;
         const ry = (typeof blk.ry === 'number') ? blk.ry : (blk.mesh ? blk.mesh.rotation.y : 0);
         const c = Math.cos(ry), sn = Math.sin(ry);
@@ -564,7 +547,11 @@ export function resolveCollisions(dt) {
         const qz = Math.max(-0.56, Math.min(0.56, lz));
         const ddx = lx - qx, ddy = ly - qy, ddz = lz - qz;
         if (ddx * ddx + ddy * ddy + ddz * ddz < SNAKE_HEAD_R * SNAKE_HEAD_R) {
-          s.die(`🧱💀 ${s.name} 一头撞上了断尾路障!`);
+          const bcol = blk.mesh && blk.mesh.material && blk.mesh.material.color ? blk.mesh.material.color.getHex() : 0xfacc15;
+          if (blk.mesh) disposeBlockMesh(blk.mesh);
+          state.severedBlocks.splice(i, 1);
+          spawnParticles(blk.x, 0.6, blk.z, bcol, 7, 7);
+          s.die(`🧱💀 ${s.name} 吃掉了断尾路障!`);
           break;
         }
       }

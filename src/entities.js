@@ -660,7 +660,7 @@ export class Snake {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         scene.add(mesh);
-        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, ry, mesh, age: 0, maxAge: Infinity, ownerId: this.id, safeTimer: 0.65 }); // 不随时间消失；球撞击可击碎
+        state.severedBlocks.push({ x: bx, z: bz, r: 0.72, ry, mesh, age: 0, maxAge: Infinity, ownerId: this.id, safeTimer: 0.65 }); // 不随时间消失；被蛇吃掉或球接触时移除
         nextDrop += 1.25;
       }
       acc += segLen;

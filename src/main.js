@@ -223,7 +223,7 @@ export function stepSimulation(fixedDt) {
       }
     }
     for (const blk of state.severedBlocks) {
-      // 断尾身体块不随时间过期消失（只会在被球撞击时击碎移除，或新开比赛清空）
+      // 断尾身体块不随时间过期消失（被蛇吃掉或球接触时移除，或新开比赛清空）
       blk.age += fixedDt;
       if (blk.safeTimer > 0) blk.safeTimer -= fixedDt;
     }

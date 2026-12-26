@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
-"""Generate PWA icons for Snake Soccer 3D (matches the Tauri desktop app icon style).
+"""Generate PWA + Android launcher icons for Snake Soccer 3D (matches the Tauri desktop app icon style).
 
 Usage: python scripts/generate-pwa-icons.py
-Outputs: icons/icon-192.png, icons/icon-512.png, icons/icon-maskable-512.png, icons/apple-touch-icon.png
+Outputs:
+- icons/icon-192.png, icons/icon-512.png, icons/icon-maskable-512.png, icons/apple-touch-icon.png
+- icons/android/mipmap-*/ic_launcher.png, ic_launcher_round.png, ic_launcher_foreground.png
+  (committed assets copied into the generated Capacitor Android project by scripts/configure-android.mjs)
 """
 from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "icons"
+ANDROID_OUT_DIR = OUT_DIR / "android"
+ANDROID_ICON_DENSITIES = {
+    "mdpi": (48, 108),
+    "hdpi": (72, 162),
+    "xhdpi": (96, 216),
+    "xxhdpi": (144, 324),
+    "xxxhdpi": (192, 432),
+}
 SS = 4  # supersampling factor for crisp anti-aliased edges
 
 NAVY = (11, 19, 32)
@@ -46,13 +57,11 @@ def draw_ball(d, cx, cy, r):
     d.ellipse([cx - dot, cy - dot, cx + dot, cy + dot], fill=NAVY)
 
 
-def draw_teams(d, size):
-    cx = size / 2
-    cy = size / 2
-    bw = size * 0.115
-    bh = size * 0.155
-    offset = size * 0.205
-    ring = max(1, round(size * 0.022))
+def draw_teams(d, cx, cy, base):
+    bw = base * 0.115
+    bh = base * 0.155
+    offset = base * 0.205
+    ring = max(1, round(base * 0.022))
     # left = blue team, right = red team
     d.ellipse([cx - offset - bw, cy - bh, cx - offset + bw, cy + bh],
               fill=BLUE, outline=WHITE, width=ring)
@@ -76,7 +85,7 @@ def make_standard(size):
     lw = max(1, round(s * 0.028))
     d.rectangle([s / 2 - lw / 2, s * 0.115, s / 2 + lw / 2, s * 0.885], fill=WHITE)
 
-    draw_teams(d, s)
+    draw_teams(d, s / 2, s / 2, s)
     draw_ball(d, s / 2, s / 2, s * 0.165)
 
     return img.resize((size, size), Image.LANCZOS)
@@ -97,10 +106,36 @@ def make_maskable(size):
     lw = max(1, round(s * 0.024))
     d.rectangle([s / 2 - lw / 2, 0, s / 2 + lw / 2, s], fill=WHITE)
 
-    draw_teams(d, s)
+    draw_teams(d, s / 2, s / 2, s)
     draw_ball(d, s / 2, s / 2, s * 0.155)
 
     return img.resize((size, size), Image.LANCZOS)
+
+
+def circular_crop(image):
+    size = image.width
+    ss = 4
+    big = size * ss
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, big - 1, big - 1], fill=255)
+    mask = mask.resize((size, size), Image.LANCZOS)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(image.convert("RGBA"), (0, 0), mask)
+    return out
+
+
+def make_adaptive_foreground(layer_size):
+    """Android 108dp adaptive foreground: transparent layer with logo inside the central 72dp visible box."""
+    s = layer_size * SS
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    base = s * (72 / 108)
+    cx = cy = s / 2
+    lw = max(1, round(base * 0.024))
+    d.rectangle([cx - lw / 2, 0, cx + lw / 2, s], fill=WHITE)
+    draw_teams(d, cx, cy, base)
+    draw_ball(d, cx, cy, base * 0.155)
+    return img.resize((layer_size, layer_size), Image.LANCZOS)
 
 
 def main():
@@ -115,6 +150,21 @@ def main():
         path = OUT_DIR / name
         image.save(path, format="PNG", optimize=True)
         print(f"generated {path.relative_to(ROOT)} ({image.width}x{image.height}, {path.stat().st_size} bytes)")
+
+    # Android launcher assets: legacy square/round + adaptive foreground (108dp layers per density)
+    for density, (launcher_size, foreground_size) in ANDROID_ICON_DENSITIES.items():
+        d = ANDROID_OUT_DIR / f"mipmap-{density}"
+        d.mkdir(parents=True, exist_ok=True)
+        legacy = make_maskable(launcher_size)
+        out = {
+            "ic_launcher.png": legacy,
+            "ic_launcher_round.png": circular_crop(legacy),
+            "ic_launcher_foreground.png": make_adaptive_foreground(foreground_size),
+        }
+        for name, image in out.items():
+            path = d / name
+            image.save(path, format="PNG", optimize=True)
+            print(f"generated {path.relative_to(ROOT)} ({image.width}x{image.height}, {path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

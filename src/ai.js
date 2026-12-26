@@ -153,6 +153,14 @@ export function isPointHazard(snake, px, pz, skipOwnNeckDist) {
     if (dSq < 5.5) cost += 35;
   }
 
+  // 2b. Severed-tail obstacles（和屎一样致命且被吃掉后消失，AI 同样避开）
+  for (const blk of state.severedBlocks) {
+    if (blk.ownerId === snake.id && blk.safeTimer > 0) continue;
+    const dSq = (px - blk.x) * (px - blk.x) + (pz - blk.z) * (pz - blk.z);
+    if (dSq < 3.24) return 265;
+    if (dSq < 6.5) cost += 32;
+  }
+
   // 3. Snakes' bodies (other snakes + own body beyond neck)
   for (const other of state.snakes) {
     if (!other.alive) continue;

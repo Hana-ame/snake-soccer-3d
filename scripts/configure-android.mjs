@@ -37,6 +37,37 @@ for (const styleName of ['AppTheme.NoActionBar', 'AppTheme.NoActionBarLaunch']) 
 fs.writeFileSync(stylesPath, styles, 'utf-8');
 console.log('[android-config] windowFullscreen=true + shortEdges cutout mode set');
 
+// ---------- 2b. 启动图标：替换 Capacitor 模板默认图标为 Snake Soccer 3D 图标 ----------
+const resDir = path.join(rootDir, 'android', 'app', 'src', 'main', 'res');
+const androidIconsSrc = path.join(rootDir, 'icons', 'android');
+if (!fs.existsSync(androidIconsSrc)) throw new Error('icons/android not found; run `python scripts/generate-pwa-icons.py` first');
+fs.cpSync(androidIconsSrc, resDir, { recursive: true });
+const adaptiveIconXml = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+`;
+const anydpiDir = path.join(resDir, 'mipmap-anydpi-v26');
+fs.mkdirSync(anydpiDir, { recursive: true });
+fs.writeFileSync(path.join(anydpiDir, 'ic_launcher.xml'), adaptiveIconXml, 'utf-8');
+fs.writeFileSync(path.join(anydpiDir, 'ic_launcher_round.xml'), adaptiveIconXml, 'utf-8');
+const backgroundDrawableXml = `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:startColor="#22c55e" android:endColor="#15803d" android:angle="270"/>
+</shape>
+`;
+const drawableDir = path.join(resDir, 'drawable');
+fs.mkdirSync(drawableDir, { recursive: true });
+fs.writeFileSync(path.join(drawableDir, 'ic_launcher_background.xml'), backgroundDrawableXml, 'utf-8');
+const backgroundValueXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#16A34A</color>
+</resources>
+`;
+fs.writeFileSync(path.join(resDir, 'values', 'ic_launcher_background.xml'), backgroundValueXml, 'utf-8');
+console.log('[android-config] launcher icons replaced with icons/android (legacy + round + adaptive foreground; gradient background)');
+
 // ---------- 3. app/build.gradle: 长期 release 签名（GitHub Secrets → 环境变量） ----------
 for (const key of ['KEYSTORE_PATH', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']) {
   if (!process.env[key]) throw new Error(`Missing signing env ${key}; configure repository secrets like EhViewer (KEYSTORE_BASE64/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD)`);
