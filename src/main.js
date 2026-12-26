@@ -16,7 +16,7 @@ import {
   hideReplayPowerups, recordReplayFrame, applyReplayFrame, updateEmotes
 } from './physics.js';
 import { broadcastToGuests, broadcastStateToGuest, updateNetHealth, resetNetHealth } from './network.js';
-import { initUI, addFeed, updateHUD } from './ui.js';
+import { initUI, addFeed, updateHUD, syncHeldTurnOnRespawn } from './ui.js';
 import { initPWA } from './pwa.js';
 import { initMobile } from './mobile.js';
 
@@ -466,6 +466,7 @@ export function animate(now) {
 
   // Drain any remaining 60Hz simulation ticks right before rendering
   pumpSimulation();
+  syncHeldTurnOnRespawn();
   const netFrozen = state.controlMode === 'online' && net.paused;
 
   if (state.gameState === 'playing' && state.controlMode === 'online' && net.role === 'guest' && !netFrozen) {
