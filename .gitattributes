@@ -1,0 +1,4 @@
+# Keep vendored browser bundles byte-exact on every checkout platform.
+# Without this, Windows runners may convert LF -> CRLF and break the
+# SHA-256 verification in scripts/prepare-*.mjs.
+vendor/** -text
