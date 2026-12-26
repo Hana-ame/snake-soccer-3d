@@ -99,9 +99,10 @@ function collideBallCapsule(b, ax, ay, az, bx, by, bz, radius, restitution) {
 }
 
 // 出界判定：球逃出笼式球场/球门网外，或缩圈加时中落在激光护栏之外（球门口通道内飞向球门不算出界）
+// 高飞但仍在场内的球（y > 围网顶）不算出界：上方没有顶网，只有水平方向真正飞出场地才重置。
 function isBallOutOfBounds(b) {
   if (!Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.z)) return true;
-  if (b.y < -0.5 || b.y > CAGE_HEIGHT + 1.0) return true;
+  if (b.y < -0.5) return true;
   const HW = state.HALF_W, NH = state.HALF_H, GH = state.GOAL_HALF_H;
   if (Math.abs(b.x) > HW + GOAL_DEPTH + NET_THICKNESS + 0.5) return true;
   if (Math.abs(b.z) > NH + WALL_THICKNESS + 0.5) return true;

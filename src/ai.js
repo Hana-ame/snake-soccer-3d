@@ -26,11 +26,20 @@ export function distToSegmentSq(px, pz, ax, az, bx, bz) {
 }
 
 
-function stopCustomAIWorker(cfg) {
+export function stopCustomAIWorker(cfg) {
   if (cfg.aiTimeoutTimer) { try { clearTimeout(cfg.aiTimeoutTimer); } catch (_) {} cfg.aiTimeoutTimer = 0; }
+  if (cfg.aiTimers) {
+    for (const k of Object.keys(cfg.aiTimers)) { try { clearTimeout(cfg.aiTimers[k]); } catch (_) {} }
+  }
   if (cfg.aiWorker) { try { cfg.aiWorker.terminate(); } catch (_) {} }
   cfg.aiWorker = null;
+  cfg.aiWorkerReady = false;
   cfg.aiPending = false;
+  cfg.aiPendingBySnake = Object.create(null);
+  cfg.aiRequestedBySnake = Object.create(null);
+  cfg.aiDecisionBySnake = Object.create(null);
+  cfg.aiReqToSnake = Object.create(null);
+  cfg.aiTimers = Object.create(null);
   cfg.aiDecision = null;
   cfg.aiDecisionAt = 0;
   cfg.compiledFn = null;
@@ -67,35 +76,49 @@ export function compileCustomAI(team) {
             const dir = (typeof res.dir === 'number' && res.dir >= 0 && res.dir <= 3) ? Math.floor(res.dir) : null;
             out = { dir, boost: !!res.boost };
           }
-          __post({ id: d.id, ok: true, out });
+          __post({ id: d.id, snakeId: d.snakeId, ok: true, out });
         } catch (err) {
-          __post({ id: d.id, ok: false, error: String((err && err.message) || err).slice(0, 160) });
+          __post({ id: d.id, snakeId: d.snakeId, ok: false, error: String((err && err.message) || err).slice(0, 160) });
         }
       };
+      __post({ ready: true });
     `;
     const blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }));
     let worker;
     try { worker = new Worker(blobUrl); } finally { URL.revokeObjectURL(blobUrl); }
     cfg.aiWorker = worker;
+    cfg.aiWorkerReady = false;
     cfg.aiReqId = 0;
     cfg.aiPending = false;
+    cfg.aiPendingBySnake = Object.create(null);
+    cfg.aiRequestedBySnake = Object.create(null);
+    cfg.aiDecisionBySnake = Object.create(null);
+    cfg.aiReqToSnake = Object.create(null);
+    cfg.aiTimers = Object.create(null);
     cfg.aiRequestedAt = 0;
     cfg.aiTimeoutTimer = 0;
     cfg.aiDecision = null;
     cfg.aiDecisionAt = 0;
     worker.onmessage = ev => {
       const d = ev.data || {};
-      if (d.id !== cfg.aiReqId) return;
-      cfg.aiPending = false;
-      if (cfg.aiTimeoutTimer) { clearTimeout(cfg.aiTimeoutTimer); cfg.aiTimeoutTimer = 0; }
+      if (d.ready) { cfg.aiWorkerReady = true; return; }
+      const snakeId = d.snakeId != null ? d.snakeId : cfg.aiReqToSnake[d.id];
+      if (snakeId == null || cfg.aiReqToSnake[d.id] !== snakeId) return;
+      delete cfg.aiReqToSnake[d.id];
+      cfg.aiPendingBySnake[snakeId] = false;
+      if (cfg.aiTimers[snakeId]) { clearTimeout(cfg.aiTimers[snakeId]); delete cfg.aiTimers[snakeId]; }
+      cfg.aiPending = Object.keys(cfg.aiReqToSnake).length > 0;
       if (!d.ok) {
         cfg.lastError = '运行错误: ' + String(d.error || '未知错误').slice(0, 120);
         stopCustomAIWorker(cfg);
         return;
       }
-      cfg.aiDecision = d.out && (d.out.dir === null || (Number.isInteger(d.out.dir) && d.out.dir >= 0 && d.out.dir <= 3))
+      const decidedAt = performance.now();
+      const out = d.out && (d.out.dir === null || (Number.isInteger(d.out.dir) && d.out.dir >= 0 && d.out.dir <= 3))
         ? { dir: d.out.dir, boost: !!d.out.boost } : null;
-      cfg.aiDecisionAt = performance.now();
+      cfg.aiDecisionBySnake[snakeId] = out ? { ...out, at: decidedAt } : null;
+      cfg.aiDecision = out;
+      cfg.aiDecisionAt = decidedAt;
     };
     worker.onerror = ev => {
       cfg.lastError = '沙箱 Worker 错误: ' + String((ev && ev.message) || '').slice(0, 120);
@@ -267,9 +290,10 @@ export function computeAI(snake) {
   const isBlue = snake.team === 'blue';
 
   // Run user-written JavaScript AI in an isolated Web Worker (no DOM/window/network; 120ms timeout)
-  if (cfg.useCode && cfg.aiWorker) {
+  if (cfg.useCode && cfg.aiWorker && cfg.aiWorkerReady) {
     const nowMs = performance.now();
-    if (!cfg.aiPending && nowMs - (cfg.aiRequestedAt || 0) >= 33) {
+    const sid = snake.id;
+    if (!cfg.aiPendingBySnake[sid] && nowMs - (cfg.aiRequestedBySnake[sid] || 0) >= 33) {
       try {
         // 深拷贝为纯净可结构化克隆的数据：脚本拿不到实体内部可变引用
         const ctx = {
@@ -296,13 +320,17 @@ export function computeAI(snake) {
           })),
           field: { halfW: state.HALF_W, halfH: state.HALF_H, goalHalfH: state.GOAL_HALF_H }
         };
-        cfg.aiReqId = (cfg.aiReqId || 0) + 1;
+        const reqId = (cfg.aiReqId || 0) + 1;
+        cfg.aiReqId = reqId;
         cfg.aiPending = true;
+        cfg.aiPendingBySnake[sid] = true;
         cfg.aiRequestedAt = nowMs;
-        cfg.aiWorker.postMessage({ id: cfg.aiReqId, ctx });
-        if (cfg.aiTimeoutTimer) clearTimeout(cfg.aiTimeoutTimer);
-        cfg.aiTimeoutTimer = setTimeout(() => {
-          if (!cfg.aiPending) return;
+        cfg.aiRequestedBySnake[sid] = nowMs;
+        cfg.aiReqToSnake[reqId] = sid;
+        cfg.aiWorker.postMessage({ id: reqId, snakeId: sid, ctx });
+        if (cfg.aiTimers[sid]) clearTimeout(cfg.aiTimers[sid]);
+        cfg.aiTimers[sid] = setTimeout(() => {
+          if (!cfg.aiPendingBySnake[sid]) return;
           cfg.lastError = '运行超时（>120ms），自定义 AI 已停用';
           stopCustomAIWorker(cfg);
         }, 120);
@@ -311,11 +339,12 @@ export function computeAI(snake) {
         stopCustomAIWorker(cfg);
       }
     }
-    // 使用 Worker 最近一次成功的决策（短暂保持），尚未返回时先走内置 AI，避免阻塞主线程
-    if (cfg.aiDecision && nowMs - (cfg.aiDecisionAt || 0) < 400) {
-      const d = cfg.aiDecision.dir;
+    // 每条蛇使用自己的 Worker 决策缓存；尚未返回时先走内置 AI，避免阻塞主线程
+    const dec = cfg.aiDecisionBySnake && cfg.aiDecisionBySnake[sid];
+    if (dec && nowMs - (dec.at || 0) < 400) {
+      const d = dec.dir;
       if (Number.isInteger(d) && d >= 0 && d <= 3) {
-        return { dir: d, boost: !!cfg.aiDecision.boost, urgent: true };
+        return { dir: d, boost: !!dec.boost, urgent: true };
       }
     }
   }

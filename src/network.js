@@ -442,7 +442,7 @@ function sanitizeSnapshot(st) {
   out.eb = Array.isArray(st.eb) && st.eb.length >= 5 ? st.eb.slice(0, 10).map(v => finiteOr(v, 0, -500, 500)) : null;
   out.sd = !!st.sd;
   out.si = finiteOr(st.si, 0, 0, Math.max(0, state.HALF_W * 0.5));
-  out.gh = clampInt(st.gh, 1, Math.max(2, Math.ceil(state.baseGoalHalfH * 1.5)), Math.round(state.GOAL_HALF_H));
+  out.gh = finiteOr(st.gh, state.GOAL_HALF_H, 1, Math.max(2, state.baseGoalHalfH * 1.55));
   out.snakes = (Array.isArray(st.snakes) ? st.snakes : []).slice(0, 6).map(sn => {
     if (!sn || typeof sn !== 'object') return null;
     const pts = (Array.isArray(sn.pts) ? sn.pts : []).slice(0, 480)
@@ -652,6 +652,14 @@ export function hostCreateRoom() {
       };
 
       conn.on('open', () => {
+        const lobbyOpenNow = !document.getElementById('lobby-overlay').classList.contains('hidden');
+        const activeMatchNow = ['playing', 'goal_pause', 'ending', 'paused'].includes(state.gameState);
+        if (!lobbyOpenNow || activeMatchNow) {
+          try { conn.send({ t: 'reject', reason: !lobbyOpenNow ? 'not_in_lobby' : 'match_started' }); } catch (_) {}
+          delete net.guestConns[pid];
+          setTimeout(() => { try { conn.close(); } catch (_) {} }, 150);
+          return;
+        }
         if (net.lobbyPlayers.length >= MAX_LOBBY_PLAYERS || Object.keys(net.guestConns).length > MAX_LOBBY_PLAYERS - 1) {
           try { conn.send({ t: 'reject', reason: 'room_full' }); } catch (_) {}
           delete net.guestConns[pid];
@@ -761,10 +769,10 @@ export function handleHostMessage(pid, msg) {
   const now = performance.now();
   g.lastHeardAt = now;
   if (msg.t === 'ack') {
-    g.lastAckAt = now;
     if (Number.isInteger(msg.sq) && msg.sq >= 1 && msg.sq <= net.snapshotSeq
         && msg.sq > (g.lastAckedSeq || 0)
         && Object.prototype.hasOwnProperty.call(net.sentSnapshots, msg.sq)) {
+      g.lastAckAt = now;
       g.lastAckedSeq = msg.sq;
       const sentAt = net.sentSnapshots[msg.sq];
       if (Number.isFinite(sentAt)) {

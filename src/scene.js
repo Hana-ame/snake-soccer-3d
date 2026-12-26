@@ -164,14 +164,21 @@ export const stadiumGroup = new THREE.Group();
 scene.add(stadiumGroup);
 
 export function buildStadium() {
+  const disposeMaterial = mat => {
+    if (!mat) return;
+    if (mat.map) { try { mat.map.dispose(); } catch (_) {} }
+    try { mat.dispose(); } catch (_) {}
+  };
   while (stadiumGroup.children.length > 0) {
     const child = stadiumGroup.children[0];
     stadiumGroup.remove(child);
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) {
-      if (child.material.map) child.material.map.dispose();
-      child.material.dispose();
-    }
+    child.traverse(o => {
+      if (o.geometry) { try { o.geometry.dispose(); } catch (_) {} }
+      if (o.material) {
+        if (Array.isArray(o.material)) o.material.forEach(disposeMaterial);
+        else disposeMaterial(o.material);
+      }
+    });
   }
 
   const apronGeo = new THREE.BoxGeometry(state.FIELD_W + 22, 1.2, state.FIELD_H + 18);

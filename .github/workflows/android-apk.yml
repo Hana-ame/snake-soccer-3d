@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to upload APK to (default v1.0.0)'
+        description: 'Release tag to upload APK to (blank = v<package.json version>)'
         required: false
-        default: 'v1.0.0'
+        default: 'v1.1.0'
   push:
     tags:
       - 'android-v*'
@@ -98,13 +98,20 @@ jobs:
       - name: Publish APK to matching GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/android-v* ]]; then
             TAG="v${GITHUB_REF_NAME#android-v}"
           else
-            TAG="${{ inputs.release_tag }}"
+            TAG="${INPUT_RELEASE_TAG:-}"
           fi
-          TAG="${TAG:-v1.0.0}"
+          if [ -z "$TAG" ]; then
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid release tag: $TAG"
+            exit 1
+          fi
           echo "Publishing APK to release: $TAG"
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Snake Soccer 3D $TAG" --notes "Snake Soccer 3D $TAG release" --latest=false

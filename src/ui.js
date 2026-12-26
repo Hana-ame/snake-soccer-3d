@@ -7,7 +7,7 @@ import {
 import { state, aiConfig, net, defaultNick, keys, inputState, touchJoy, hooks } from './state.js';
 import { sfx } from './audio.js';
 import { isTouchDevice, camera, renderer, setFieldSize, setFieldTheme } from './scene.js';
-import { compileCustomAI } from './ai.js';
+import { compileCustomAI, stopCustomAIWorker } from './ai.js';
 import {
   sendToHost, broadcastToGuests, broadcastLobbyState, openLobbyScreen,
   hostCreateRoom, guestJoinRoom, leaveLobbyToMenu, hostSwitchPlayerTeam, destroyPeer
@@ -459,6 +459,7 @@ document.getElementById('btn-ai-apply').addEventListener('click', () => {
 document.getElementById('btn-ai-copy-both').addEventListener('click', () => {
   const other = state.aiEditingTeam === 'blue' ? 'red' : 'blue';
   const src = aiConfig[state.aiEditingTeam];
+  if (aiConfig[other]) stopCustomAIWorker(aiConfig[other]);
   aiConfig[other] = {
     preset: src.preset, iq: src.iq, aggression: src.aggression, boostFreq: src.boostFreq,
     defense: src.defense, useCode: src.useCode, code: src.code, compiledFn: null, lastError: ''
