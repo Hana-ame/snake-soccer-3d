@@ -7,6 +7,7 @@ import { state, net, aiConfig, defaultNick, ball, extraBall, hooks } from './sta
 import { sfx } from './audio.js';
 import { scene, ballGroup, extraBallGroup, setFieldSize, setFieldTheme, updateShrinkVisuals, buildStadium, contactShadowGeo, contactShadowMat } from './scene.js';
 import { spawnFood, createPoopMesh, disposeFoodMesh, disposePoopMesh, disposePowerupMesh, disposeBlockMesh } from './entities.js';
+import { stopCustomAIWorker } from './ai.js';
 
 export function getMyNickname() {
   return (document.getElementById('input-nickname').value || '').trim().slice(0, 10) || defaultNick;
@@ -813,7 +814,15 @@ export function handleHostMessage(pid, msg) {
     if (now - (g.lastEmoteAt || 0) < 600) return;
     g.lastEmoteAt = now;
     const s = state.snakes.find(x => x.controller === pid);
-    if (s) hooks.triggerEmote(s.id, msg.emoji, false);
+    if (s) {
+      hooks.triggerEmote(s.id, msg.emoji, false);
+      // 中继给除发送者外的其他房客，保证 3 人及以上联机都能看到该房客的表情
+      for (const otherPid of Object.keys(net.guestConns)) {
+        if (otherPid === pid) continue;
+        const oc = net.guestConns[otherPid].conn;
+        if (oc && oc.open) { try { oc.send({ t: 'emote', id: s.id, emoji: msg.emoji }); } catch (_) {} }
+      }
+    }
   } else if (msg.t === 'boost') {
     g.boost = playing ? !!msg.on : false;
   }
@@ -914,6 +923,7 @@ export function handleGuestMessage(msg) {
     net.lobbyPlayers = sanitizeLobbyPlayers(msg.players).slice(0, Math.min(MAX_LOBBY_PLAYERS, state.teamSize * 2));
     if (msg.aiConfig && typeof msg.aiConfig === 'object') {
       for (const team of ['blue', 'red']) {
+        stopCustomAIWorker(aiConfig[team]);
         const safe = sanitizeAiConfig(msg.aiConfig[team], aiConfig[team]);
         aiConfig[team].preset = safe.preset;
         aiConfig[team].iq = safe.iq;
@@ -937,7 +947,7 @@ export function handleGuestMessage(msg) {
   } else if (msg.t === 'feed') {
     hooks.addFeed(String(msg.msg == null ? '' : msg.msg).slice(0, 240));
   } else if (msg.t === 'goal') {
-    if (msg.team === 'blue' || msg.team === 'red') hooks.showGoalBanner(msg.team, msg.gi || { total: 0, kills: 0, alive: 0 });
+    if (msg.team === 'blue' || msg.team === 'red') hooks.showGoalBanner(msg.team, msg.gi || { total: 0, base: 0, kills: 0, killPts: 0, alive: 0, timePts: 0 });
   } else if (msg.t === 'end') {
     state.scoreBlue = clampInt(msg.sb, 0, 999, state.scoreBlue);
     state.scoreRed = clampInt(msg.sr, 0, 999, state.scoreRed);
@@ -970,6 +980,11 @@ export function startGuestMatch() {
   state.timeLeft = MATCH_DURATION;
   state.giantBallTimer = 0;
   state.freezeTeamTimer = { blue: 0, red: 0 };
+  state.suddenDeath = false;
+  state.shrinkInset = 0;
+  state.suddenDeathEndTimer = 0;
+  if (state.GOAL_HALF_H !== state.baseGoalHalfH) { state.GOAL_HALF_H = state.baseGoalHalfH; buildStadium(); }
+  updateShrinkVisuals();
 
   const me = net.lobbyPlayers.find(p => p.id === net.myId);
   const myTeamLabel = me && me.team === 'blue' ? '蓝队' : '红队';

@@ -37,6 +37,13 @@ export class SoundFX {
       gain.gain.setValueAtTime(0.35, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
       osc.start(now); osc.stop(now + 0.25);
+    } else if (type === 'crush') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.18);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.start(now); osc.stop(now + 0.21);
     } else if (type === 'bounce') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(220, now);

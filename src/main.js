@@ -528,7 +528,8 @@ export function animate(now) {
         pu.shadow.position.y = 0.03 - pu.mesh.position.y;
         pu.shadow.scale.setScalar(1.18 - (pu.mesh.position.y - 0.9) * 0.35);
       }
-      if (pu.age > pu.maxAge) {
+      // 房客的道具生命周期以房主快照为准，避免网络抖动时本地提前移除造成闪现
+      if (!(state.controlMode === 'online' && net.role === 'guest') && pu.age > pu.maxAge) {
         disposePowerupMesh(pu.mesh);
         state.powerups.splice(i, 1);
       }

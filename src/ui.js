@@ -479,6 +479,15 @@ window.addEventListener('resize', () => {
 
 window.addEventListener('keydown', e => {
   sfx.init();
+  const tgt = e.target;
+  const typingInField = !!(tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable));
+  const aiOverlayEl = document.getElementById('ai-overlay');
+  const aiOverlayOpen = !!(aiOverlayEl && !aiOverlayEl.classList.contains('hidden'));
+  if (aiOverlayOpen) {
+    if (e.code === 'Escape') { e.preventDefault(); closeAIModal(); }
+    return;
+  }
+  if (typingInField) return;
   keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     if (state.gameState === 'playing') e.preventDefault();
