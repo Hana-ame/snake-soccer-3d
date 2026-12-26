@@ -1,6 +1,6 @@
 # 蛇球大战 3D · 网页版 + Tauri v2 桌面版（同仓合一）
 
-本仓库**完全兼容原 GitHub Pages 目录结构**：`index.html`、`src/`、`styles/` 全部保持在根目录，一套代码同时发布 **GitHub Pages 网页版** 与 **Windows `.exe` 桌面版**，并且两端可直接通过 PeerJS 房间号互通联机。
+本仓库**完全兼容原 GitHub Pages 目录结构**：`index.html`、`src/`、`styles/` 全部保持在根目录，一套代码同时发布 **GitHub Pages 网页版**、**Windows `.exe` 桌面版**与 **macOS `.dmg` 桌面版**，并且各端可直接通过 PeerJS 房间号互通联机。
 
 ## 目录结构（与原 Pages 仓库 100% 一致）
 - `index.html` / `src/` / `styles/`：核心游戏源码（GitHub Pages 直接部署）
@@ -8,7 +8,7 @@
 - `src-tauri/`：Tauri v2 桌面壳配置与图标
 - `scripts/prepare-tauri-dist.mjs`：编译 `.exe` 时自动把根目录网页打包进临时 `dist/` 并拉取本地离线依赖（不改动根目录源码）
 - `scripts/generate-pwa-icons.py`：重新生成 `icons/` 下的 PWA 图标
-- `.github/workflows/`：同时包含 Pages 部署与 Windows `.exe` 自动发版工作流
+- `.github/workflows/`：同时包含 Pages 部署与 Windows `.exe` + macOS `.dmg` 桌面版自动发版工作流
 
 ## 📲 安装到手机（PWA）
 网页版已支持安装到手机主屏幕，像原生 App 一样全屏运行，并在首次打开后缓存核心资源，断网也能进入游戏（联机对战仍需联网）。
@@ -96,10 +96,14 @@
 - **三维角速度**：球用 `wx, wy, wz` 三维角速度（惯量 `I = 0.4·m·r²`）替代旧的标量 `spin`；自转空气衰减 `BALL_SPIN_DECAY = 1.05/s`，上限 `BALL_SPIN_MAX = 30 rad/s`。
 - **三维马格努斯**：`a = MAGNUS_COEFF · (ω × v)`（0.085）：侧旋拉出横向弧线，上旋压球下坠、下旋托球上飘；球空中视觉自转按真实 `ω` 旋转（地面按位移滚动）。
 - **实测**（headless，见 `E:\snake-soccer-test\cuttingtest.mjs`）：正撞 `wy=0`；偏 0.5 侧切撞球 `wy=-1.62 rad/s`；之后 0.5s 飞行中侧切球横移 `z=+2.83`、正撞球 `z=0`，同一时间 `x=11.1` vs `11.9`。
-## 一键发版 Windows `.exe`
+## 一键发版 Windows `.exe` 与 macOS `.dmg`
 1. 合并覆盖到你原有的 `snake-soccer-3d` 仓库即可，不影响现有 GitHub Pages。
 2. 在仓库 **Settings → Actions → General → Workflow permissions** 勾选 **Read and write permissions**。
-3. 推送标签 `git tag v1.0.0 && git push origin v1.0.0`（或在 Actions 手动点 **Build Windows EXE Release**），即可在 **Releases** 拿到 `.exe` 安装包。
+3. 推送标签 `git tag v1.0.0 && git push origin v1.0.0`（或在 Actions 手动点 **Build Desktop Releases (Windows EXE + macOS DMG)**），工作流会并行执行：
+   - `build-windows`（`windows-latest`）：`npx tauri build --bundles nsis`，产出 NSIS 安装包 `Snake Soccer 3D_<版本>_x64-setup.exe` 与便携版 `snake-soccer-3d.exe`；
+   - `build-macos`（`macos-latest` 矩阵）：分别为 `aarch64-apple-darwin`（Apple Silicon）与 `x86_64-apple-darwin`（Intel Mac）执行 `npx tauri build --target <target> --bundles dmg`，构建前用 `icons/icon-512.png` + `sips`/`iconutil` 生成 `src-tauri/icons/icon.icns`（`src-tauri/tauri.macos.conf.json` 指定 macOS 图标），产出 `Snake Soccer 3D_<版本>_aarch64.dmg` 与 `Snake Soccer 3D_<版本>_x64.dmg`；
+   - `release`（`ubuntu-latest`）：下载全部构建产物并通过 `softprops/action-gh-release@v2` 统一发布到 **Releases**（标签 `v<version>`），避免 Windows/macOS 并行任务互相竞争创建 Release。
+4. 全部桌面构建与发布都在 GitHub Actions 远程运行，不在本机编译；macOS 包未签名/公证，首次打开需右键 App → 打开，或执行 `xattr -dr com.apple.quarantine "/Applications/Snake Soccer 3D.app"`。
 ## 🐍 自咬保护（玩家蛇撞自己蛇身 = 撞边停下）
 - 玩家控制的蛇（本地 1P/2P、联机玩家，`controller !== 'ai'`）禁止咬到自己：`Snake.update` 在推进位置前用 `hitsOwnBody(nextX, nextZ)` 检查下一位置是否会压到自己蛇身（跳过脖子 2.25 单位，与旧自咬判定几何一致），会撞上时像撞球场边缘一样原地停下（位置不推进、`vx/vz = 0`），不会死亡；停下后航向照常可打方向（±100° 内），转开后即可继续前进。
 - 别的蛇照常死亡：撞到其他蛇身（任意蛇）、吃屎、撞断尾路障、被球碾杀对玩家蛇不变；AI 蛇不享受自咬保护，自咬仍按原规则当场死亡（`physics.js` 自咬判定只对 `controller === 'ai'` 生效）。
