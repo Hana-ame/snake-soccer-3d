@@ -81,18 +81,20 @@ jobs:
 
       - name: Stage and verify APK signature
         run: |
+          VERSION=$(node -p "require('./package.json').version")
+          APK_FILE="dist-apk/SnakeSoccer3D-v${VERSION}-android.apk"
           mkdir -p dist-apk
-          cp android/app/build/outputs/apk/release/app-release.apk dist-apk/SnakeSoccer3D-android-release.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK_FILE"
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --verbose --print-certs dist-apk/SnakeSoccer3D-android-release.apk; fi
-          unzip -l dist-apk/SnakeSoccer3D-android-release.apk | grep -E 'assets/public/(index.html|src/main.js|vendor/three.min.js)' || true
+          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --verbose --print-certs "$APK_FILE"; fi
+          unzip -l "$APK_FILE" | grep -E 'assets/public/(index.html|src/main.js|vendor/three.min.js)' || true
           ls -lh dist-apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-release-apk
-          path: dist-apk/SnakeSoccer3D-android-release.apk
+          path: dist-apk/*.apk
           if-no-files-found: error
 
       - name: Publish APK to matching GitHub Release
@@ -113,7 +115,11 @@ jobs:
             exit 1
           fi
           echo "Publishing APK to release: $TAG"
+          VERSION=$(node -p "require('./package.json').version")
+          APK_FILE="dist-apk/SnakeSoccer3D-v${VERSION}-android.apk"
+          if [[ ! -f "$APK_FILE" ]]; then echo "APK file not found: $APK_FILE"; exit 1; fi
           if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Snake Soccer 3D $TAG" --notes "Snake Soccer 3D $TAG release" --latest=false
           fi
-          gh release upload "$TAG" dist-apk/SnakeSoccer3D-android-release.apk --clobber -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$APK_FILE" --clobber -R "$GITHUB_REPOSITORY"
+          gh release delete-asset "$TAG" "SnakeSoccer3D-android-release.apk" -R "$GITHUB_REPOSITORY" -y >/dev/null 2>&1 || true

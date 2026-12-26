@@ -120,9 +120,9 @@
 1. 合并覆盖到你原有的 `snake-soccer-3d` 仓库即可，不影响现有 GitHub Pages。
 2. 在仓库 **Settings → Actions → General → Workflow permissions** 勾选 **Read and write permissions**。
 3. 推送标签 `git tag v1.0.0 && git push origin v1.0.0`（或在 Actions 手动点 **Build Desktop Releases (Windows EXE + macOS DMG)**），工作流会并行执行：
-   - `build-windows`（`windows-latest`）：`npx tauri build --bundles nsis`，产出 NSIS 安装包 `Snake Soccer 3D_<版本>_x64-setup.exe` 与便携版 `snake-soccer-3d.exe`；
-   - `build-macos`（`macos-15-intel`）：安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 两个 Rust 目标，构建前用 `icons/icon-512.png` + `sips`/`iconutil` 生成 `src-tauri/icons/icon.icns`（`src-tauri/tauri.macos.conf.json` 指定 macOS 图标），再执行 `npx tauri build --target universal-apple-darwin --bundles dmg`，产出同时支持 Apple Silicon 与 Intel Mac 的通用包 `Snake Soccer 3D_<版本>_universal.dmg`；
-   - `release`（`ubuntu-latest`）：下载全部构建产物并通过 `softprops/action-gh-release@v2` 统一发布到 **Releases**（标签 `v<version>`），避免 Windows/macOS 并行任务互相竞争创建 Release。
+   - `build-windows`（`windows-latest`）：`npx tauri build --bundles nsis`，产出 NSIS 安装包 `Snake Soccer 3D_<版本>_x64-setup.exe` 与便携版 `snake-soccer-3d.exe`，发布时统一重命名为 `SnakeSoccer3D-v<版本>-windows-x64-setup.exe` 与 `SnakeSoccer3D-v<版本>-windows-x64-portable.exe`；
+   - `build-macos`（`macos-15-intel`）：安装 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 两个 Rust 目标，构建前用 `icons/icon-512.png` + `sips`/`iconutil` 生成 `src-tauri/icons/icon.icns`（`src-tauri/tauri.macos.conf.json` 指定 macOS 图标），再执行 `npx tauri build --target universal-apple-darwin --bundles dmg`，产出同时支持 Apple Silicon 与 Intel Mac 的通用包 `Snake Soccer 3D_<版本>_universal.dmg`，发布时统一重命名为 `SnakeSoccer3D-v<版本>-macos-universal.dmg`；
+   - `release`（`ubuntu-latest`）：下载全部构建产物并通过 `softprops/action-gh-release@v2` 统一发布到 **Releases**（标签 `v<version>`），避免 Windows/macOS 并行任务互相竞争创建 Release；Android APK 对应命名为 `SnakeSoccer3D-v<版本>-android.apk`。
    - macOS 构建选用 `macos-15-intel` 而非 `macos-latest`：2026 年 11 月起 GitHub 托管 macOS arm64 runner 容量紧张，arm64 作业会长时间排队甚至被取消；Intel runner 交叉编译 `aarch64-apple-darwin` + `x86_64-apple-darwin` 并合并为 universal 包。
 4. 全部桌面构建与发布都在 GitHub Actions 远程运行，不在本机编译；macOS 包未签名/公证，首次打开需右键 App → 打开，或执行 `xattr -dr com.apple.quarantine "/Applications/Snake Soccer 3D.app"`。
 ## 🐍 自咬保护（玩家蛇撞自己蛇身 = 撞边停下）
