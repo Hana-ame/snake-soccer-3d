@@ -70,6 +70,16 @@
 - 实现位置：`src/config.js`（三个常量）、`src/state.js`（`ball` / `extraBall` 的 `kills`、`aliveTime` 与重置）、`src/physics.js`（计时、击杀计数、`calcGoalPoints`、`onGoalScored`、`showGoalBanner`）、`src/network.js`（`goal.gi`）、`index.html`（规则卡与横幅默认文案）。
 - 验证：`E:\snake-soccer-test\verify-ice-dynamic.mjs` 覆盖公式、护盾不计数、碾压击杀 +1、暂停不计时、出界清零、金球独立统计、guest 横幅明细、`ball.reset()` 清零。
 
+## 🏁 终场哨响收尾动画
+
+比赛结束（时间耗尽且非平局，或金球加时绝杀）时不再瞬间冻结全场并弹出结算，而是进入约 2.35 秒的 `ending` 收尾阶段：
+
+- **哨响动画**：`#final-whistle` 显示哨子图标 + 三连哨声波扩散 + 「终场哨响! / FULL TIME · 全场比赛结束」文字；`src/audio.js` 新增 Web Audio 合成的「两短一长」裁判哨声 `whistle`（高频双载波 + 36Hz 颤音），同时触发轻微震屏与金色闪光。
+- **所有蛇定身**：`state.gameState = 'ending'` 后不再调用 `snake.update` / `resolveCollisions`，蛇的位置、朝向、光环与头顶箭头全部静止。
+- **球继续动一动**：`stepSimulation` 的 `ending` 分支只对球调用 `stepBallPhysics(fixedDt, false)`，球按原有真实物理惯性继续滚动 / 弹跳 / 自转（重力、地面摩擦、墙/门柱/球网/弹柱碰撞照常），不判定进球、不计分；网络房客收到 `end` 后也本地跑同一套球物理收尾。
+- **结算入场**：收尾计时结束才切到 `gameover` 并弹出结算面板（带缩放入场动画），`startMatch` / `startGuestMatch` / 返回主菜单都会清掉哨响层与 `endSequence`。
+- **验证**：`E:\snake-soccer-test\verify-final-whistle.mjs` 覆盖进入 ending、蛇定身、球位移、结算延时弹出与重开清理；截图 `shots/final-whistle.png`。
+
 ## 🧊 冰面球场（视觉重置）
 
 原冰面主题的条纹是 `#bae6fd` / `#e0f2fe` 浅色，叠加场景半球光 + 平行光后在画面上过曝成一片白，白线、蓝蛇、足球、绿/金食物全部糊在一起。现已重置为深夜冰面配色（`src/scene.js` `createPitchTexture()`）：

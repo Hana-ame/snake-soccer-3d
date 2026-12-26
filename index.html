@@ -139,6 +139,38 @@
     </div>
   </div>
 
+  <!-- Final Whistle Ending Sequence -->
+  <div id="final-whistle" aria-hidden="true">
+    <div id="final-whistle-flash"></div>
+    <div class="whistle-stage">
+      <div class="whistle-emblem">
+        <span class="whistle-ring"></span>
+        <span class="whistle-ring r2"></span>
+        <span class="whistle-ring r3"></span>
+        <span class="whistle-sound">哔——!</span>
+        <svg class="whistle-svg" viewBox="0 0 180 130" aria-hidden="true">
+          <defs>
+            <linearGradient id="whistle-grad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#fffbeb"/>
+              <stop offset="0.45" stop-color="#fcd34d"/>
+              <stop offset="1" stop-color="#f59e0b"/>
+            </linearGradient>
+          </defs>
+          <path d="M14 66 H60 V86 H14 Q4 86 4 76 Q4 66 14 66 Z" fill="#fde68a" stroke="#92400e" stroke-width="4" stroke-linejoin="round"/>
+          <circle cx="45" cy="42" r="12" fill="none" stroke="#fde68a" stroke-width="6"/>
+          <path d="M52 53 L61 66" stroke="#fde68a" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="110" cy="78" r="36" fill="url(#whistle-grad)" stroke="#92400e" stroke-width="4"/>
+          <circle cx="110" cy="78" r="12" fill="#78350f"/>
+          <path d="M76 60 Q110 45 144 60" fill="none" stroke="#fffbeb" stroke-width="5" stroke-linecap="round" opacity="0.68"/>
+          <path d="M141 30 Q154 36 157 50" fill="none" stroke="#fde68a" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+          <path d="M153 20 Q171 30 174 50" fill="none" stroke="#fef3c7" stroke-width="3.5" stroke-linecap="round" opacity="0.75"/>
+        </svg>
+      </div>
+      <div class="whistle-title">终场哨响!</div>
+      <div class="whistle-sub">FULL TIME · 全场比赛结束</div>
+    </div>
+  </div>
+
   <!-- Bottom Controls Hint (Desktop) -->
   <div id="desktop-hint" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden md:flex items-center gap-3 glass px-4 py-1.5 rounded-full text-xs text-slate-300">
     <span id="hint-p1"><strong class="text-sky-300">蓝1P:</strong> WASD/方向键 四方向 · <kbd class="px-1.5 py-0.5 bg-white/10 rounded text-white">Space</kbd> 加速拉屎(需长度≥4)</span>

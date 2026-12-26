@@ -22,7 +22,8 @@ export const state = {
   shrinkInset: 0,
 
   // 比赛模式与流程
-  gameState: 'menu', // 'menu' | 'playing' | 'paused' | 'goal_pause' | 'gameover'
+  gameState: 'menu', // 'menu' | 'playing' | 'paused' | 'goal_pause' | 'ending' | 'gameover'
+  endSequence: null, // 终场哨响收尾动画 { t, duration }
   controlMode: '1p', // '1p' | '2p' | 'online'
   teamSize: 2,
   localSide: 'blue',

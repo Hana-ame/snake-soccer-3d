@@ -20,6 +20,9 @@ import { initUI, addFeed, updateHUD } from './ui.js';
 import { initPWA } from './pwa.js';
 import { initMobile } from './mobile.js';
 
+// 终场哨响收尾动画时长：蛇定身、球继续按物理惯性滚动/弹跳的时间
+export const END_WHISTLE_DURATION = 2.35;
+
 export function startMatch() {
   if (state.controlMode === 'online') {
     if (net.role !== 'host') return;
@@ -44,6 +47,9 @@ export function startMatch() {
   state.replayBuffer = [];
   state.replayFrames = [];
   state.replayActive = false;
+  state.endSequence = null;
+  const fwStart = document.getElementById('final-whistle');
+  if (fwStart) fwStart.classList.remove('show');
   const rb = document.getElementById('replay-badge');
   if (rb) rb.classList.add('hidden');
   state.freezeTeamTimer = { blue: 0, red: 0 };
@@ -76,6 +82,7 @@ export function startMatch() {
   document.getElementById('menu-overlay').classList.add('hidden');
   document.getElementById('pause-overlay').classList.add('hidden');
   document.getElementById('gameover-overlay').classList.add('hidden');
+  document.getElementById('gameover-overlay').classList.remove('flex');
   document.getElementById('center-banner').classList.add('hidden');
   document.getElementById('event-feed').innerHTML = '';
 
@@ -99,11 +106,43 @@ export function resumeGame() {
   state.gameState = 'playing';
 }
 
+function showFinalWhistle() {
+  const el = document.getElementById('final-whistle');
+  if (!el) return;
+  el.classList.remove('show');
+  void el.offsetWidth; // 重启 CSS 动画
+  el.classList.add('show');
+}
+
+function finishEndMatch() {
+  state.endSequence = null;
+  const fw = document.getElementById('final-whistle');
+  if (fw) fw.classList.remove('show');
+  state.gameState = 'gameover';
+  const go = document.getElementById('gameover-overlay');
+  go.classList.remove('hidden');
+  go.classList.add('flex');
+}
+
 export function endMatch() {
+  if (state.gameState === 'ending' || state.gameState === 'gameover') return;
   if (state.controlMode === 'online' && net.role === 'host' && net.connected) {
     broadcastToGuests({ t: 'end', sb: state.scoreBlue, sr: state.scoreRed, stats: state.stats });
   }
-  state.gameState = 'gameover';
+  // 终场哨响：立即定住所有蛇，球进入单独的真实物理步进（见 stepSimulation 的 ending 分支），
+  // 播完哨响动画后再弹出结算面板。
+  state.gameState = 'ending';
+  state.endSequence = { t: 0, duration: END_WHISTLE_DURATION };
+  state.replayActive = false;
+  hideReplayPowerups();
+  const rb = document.getElementById('replay-badge');
+  if (rb) rb.classList.add('hidden');
+  document.getElementById('center-banner').classList.add('hidden');
+  document.getElementById('pause-overlay').classList.add('hidden');
+  document.getElementById('pause-overlay').classList.remove('flex');
+  const go = document.getElementById('gameover-overlay');
+  go.classList.add('hidden');
+  go.classList.remove('flex');
   document.getElementById('final-blue').textContent = state.scoreBlue;
   document.getElementById('final-red').textContent = state.scoreRed;
   document.getElementById('stat-goals').textContent = state.stats.goals;
@@ -126,9 +165,10 @@ export function endMatch() {
     title.className = 'text-3xl font-black text-amber-300';
   }
 
-  document.getElementById('gameover-overlay').classList.remove('hidden');
-  document.getElementById('gameover-overlay').classList.add('flex');
-  sfx.play('goal');
+  updateHUD();
+  state.screenShake = Math.max(state.screenShake || 0, 0.32);
+  showFinalWhistle();
+  sfx.play('whistle');
 }
 
 
@@ -213,6 +253,14 @@ export function stepSimulation(fixedDt) {
         broadcastStateToGuest();
       }
     }
+  } else if (state.gameState === 'ending') {
+    // 终场哨响收尾：所有蛇定身（不调用 snake.update / resolveCollisions），
+    // 球仍按原有真实物理滚动/弹跳/自转（含重力、摩擦、墙/柱/球网碰撞），直到收尾动画结束。
+    const seq = state.endSequence;
+    if (!seq) return;
+    seq.t += fixedDt;
+    stepBallPhysics(fixedDt, false);
+    if (seq.t >= seq.duration) finishEndMatch();
   } else if (state.gameState === 'goal_pause') {
     if (state.controlMode === 'online' && net.role === 'guest') return;
     if (state.replayActive && state.replayFrames.length > 0) {
@@ -247,12 +295,12 @@ export function stepSimulation(fixedDt) {
 
 export function pumpSimulation() {
   const now = performance.now();
-  if (state.gameState !== 'playing' && state.gameState !== 'goal_pause') {
+  if (state.gameState !== 'playing' && state.gameState !== 'goal_pause' && state.gameState !== 'ending') {
     state.simLastTime = now;
     state.simAccumulator = 0;
     return;
   }
-  if (state.controlMode === 'online' && net.role === 'guest') {
+  if (state.controlMode === 'online' && net.role === 'guest' && state.gameState !== 'ending') {
     state.simLastTime = now;
     state.simAccumulator = 0;
     return;
@@ -467,15 +515,18 @@ export function animate(now) {
   }
 
   // Animate local player glowing halo pulse & overhead arrow bobbing
-  for (const s of state.snakes) {
-    if (!s.alive) continue;
-    if (s.playerHalo) {
-      const pulse = 1.0 + Math.sin(elapsed * 5.2) * 0.08;
-      s.playerHalo.scale.set(pulse, 1, pulse);
-    }
-    if (s.playerArrow) {
-      s.playerArrow.position.y = 2.85 + Math.sin(elapsed * 6.0) * 0.34;
-      s.playerArrow.rotation.y = elapsed * 2.4;
+  // 终场哨响收尾时蛇全部定身，连光环/箭头也保持静止，只让球继续动。
+  if (state.gameState !== 'ending') {
+    for (const s of state.snakes) {
+      if (!s.alive) continue;
+      if (s.playerHalo) {
+        const pulse = 1.0 + Math.sin(elapsed * 5.2) * 0.08;
+        s.playerHalo.scale.set(pulse, 1, pulse);
+      }
+      if (s.playerArrow) {
+        s.playerArrow.position.y = 2.85 + Math.sin(elapsed * 6.0) * 0.34;
+        s.playerArrow.rotation.y = elapsed * 2.4;
+      }
     }
   }
 

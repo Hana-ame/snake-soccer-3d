@@ -475,7 +475,11 @@ export function startGuestMatch() {
   document.getElementById('lobby-overlay').classList.remove('flex');
   document.getElementById('pause-overlay').classList.add('hidden');
   document.getElementById('gameover-overlay').classList.add('hidden');
+  document.getElementById('gameover-overlay').classList.remove('flex');
   document.getElementById('center-banner').classList.add('hidden');
+  const fw = document.getElementById('final-whistle');
+  if (fw) fw.classList.remove('show');
+  state.endSequence = null;
   document.getElementById('event-feed').innerHTML = '';
 
   state.gameState = 'playing';

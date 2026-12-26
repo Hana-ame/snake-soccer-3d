@@ -245,8 +245,12 @@ document.getElementById('btn-pause').addEventListener('click', () => {
 
 const backToMenu = () => {
   state.gameState = 'menu';
+  state.endSequence = null;
   document.getElementById('pause-overlay').classList.add('hidden');
   document.getElementById('gameover-overlay').classList.add('hidden');
+  document.getElementById('gameover-overlay').classList.remove('flex');
+  const fw = document.getElementById('final-whistle');
+  if (fw) fw.classList.remove('show');
   if (state.controlMode === 'online' && net.connected) {
     openLobbyScreen();
   } else {
