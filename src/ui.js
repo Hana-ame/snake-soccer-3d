@@ -477,18 +477,23 @@ window.addEventListener('resize', () => {
 
 // ==================== 4-DIRECTION INPUT HANDLING ====================
 
-// 键盘方向输入遵循成熟动作游戏的两层模型：
-// 1) held-key 状态层：维护当前仍按住的方向键（按按下时间从旧到新排列，最近按下优先）。
-//    移动/转向是持续输入，用状态层而不是 keydown 自动重复事件驱动；release 后回退到较早仍按住的键。
-// 2) 短时 press buffer：在不可操作期间（死亡等待复活 / 暂停 / 回放）按下方向键只保留 150ms，
-//    恢复可操作第一帧若没有按住的方向键则消费这次 press；过期丢弃，避免陈旧输入在很久以后突然触发。
-// 多键同时按住使用 last-input priority（最后按下的键优先），与主流格斗/平台游戏一致。
+// 键盘方向输入采用「按住键状态层 + 每帧持续对账」的成熟动作游戏模型：
+// 1) held-key 状态层：heldDirCodes 按按下顺序记录当前仍按住的方向键（最近按下优先，last-input priority）。
+//    期望方向永远是「当前按住键里最后按下的那个」，不是一次性 keydown 事件。
+// 2) 持续对账：只要键还按着，每次按键变化以及每一帧都把期望方向交给蛇的四向操舵请求。
+//    如果这一帧因为当前航向夹角超过 TURN_MAX_ANGLE 被拒绝，后续帧会继续重试；航向一旦转进可转范围自动生效，
+//    不会因为缓存了“已应用方向”而把按住的方向吞掉。
+// 3) 松开当前键：自动回退到仍按住的较早按键并立刻生效；全部松开后保持蛇当前方向（标准贪吃蛇行为）。
+// 4) 短时 press buffer：不可操作期间（死亡等复活 / 暂停 / 回放）按下方向键保留 150ms，
+//    恢复可操作第一帧若没有按住键则尝试消费这笔 press；只有蛇真正接受转向请求才消费，过期丢弃。
 const KEY_DIR_MAP = { KeyD: 0, KeyS: 1, KeyA: 2, KeyW: 3, ArrowRight: 0, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 3 };
 const P1_WASD_CODES = new Set(['KeyD', 'KeyS', 'KeyA', 'KeyW']);
 const P2_ARROW_CODES = new Set(['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']);
 const DIR_INPUT_BUFFER_MS = 150;
+const GUEST_TURN_RESEND_MS = 80; // 房客按住方向键期间周期性重发转向意图（防房主端当时因转弯限制拒绝后丢意图）
 const heldDirCodes = [];
 const pendingDirPresses = []; // { code, at }：最近按下、尚未消费的方向键 press
+let guestTurnSnake = null, guestTurnSentDir = null, guestTurnSentAt = 0;
 
 function prunePendingDirPresses(now) {
   while (pendingDirPresses.length > 0 && now - pendingDirPresses[0].at > DIR_INPUT_BUFFER_MS) {
@@ -565,67 +570,64 @@ function consumeBufferedDirForP2() {
   }
 }
 
-// 响应当前按键状态：按键变化（press/release）或从不可控（死亡等待复活 / 暂停 / 进球回放等）
-// 切回可操作的第一帧，若当前生效方向发生变化，立即把方向交给蛇的操舵请求。
-// 有按住键时以 held-key 为准；否则消费 150ms 内的短时 press buffer。
-// 覆盖本地 1P/2P、联机房主与房客预测。
-let trackedP1Snake = null, p1WasActionable = false, p1AppliedDir = null;
-let trackedP2Snake = null, p2WasActionable = false, p2AppliedDir = null;
-let trackedGuestSnake = null, guestWasActionable = false, guestAppliedDir = null;
-
+// 响应当前按键状态：每次 press/release 以及每一帧都调用，对可操作蛇持续对账。
+// 有按住键时以 held-key 栈顶为准（last-input priority）并持续 requestTurn（被转弯限制拒绝会自动重试）；
+// 无按住键时才尝试消费 150ms 内的短时 press buffer。覆盖本地 1P/2P、联机房主与房客预测。
 export function syncHeldTurnOnRespawn() {
   const now = performance.now();
   prunePendingDirPresses(now);
   const activePlay = state.gameState === 'playing' && !(state.controlMode === 'online' && net.paused);
+
   if (state.controlMode === 'online' && net.role === 'guest') {
     const me = state.snakes.find(s => s.controller === net.myId) || null;
-    if (me !== trackedGuestSnake) { trackedGuestSnake = me; guestWasActionable = false; guestAppliedDir = null; }
-    const actionable = activePlay && !!(me && me.alive);
-    const heldDir = actionable ? getHeldDirForP1() : null;
-    const bufferedDir = actionable && heldDir === null ? getBufferedDirForP1(now) : null;
-    const intentDir = heldDir !== null ? heldDir : bufferedDir;
-    if (actionable && intentDir !== null && (intentDir !== guestAppliedDir || !guestWasActionable)) {
-      triggerLocalTurn(intentDir);
-      guestAppliedDir = intentDir;
+    if (me !== guestTurnSnake) { guestTurnSnake = me; guestTurnSentDir = null; guestTurnSentAt = 0; }
+    if (!activePlay || !me || !me.alive) { guestTurnSentDir = null; return; }
+    const joyDir = (touchJoy.active && touchJoy.dir !== null && touchJoy.dir !== undefined) ? touchJoy.dir : null;
+    const heldDir = joyDir !== null ? joyDir : getHeldDirForP1();
+    if (heldDir !== null) {
+      me.requestTurn(heldDir, true);
+      if (heldDir !== guestTurnSentDir || now - guestTurnSentAt >= GUEST_TURN_RESEND_MS) {
+        sendToHost({ t: 'turn', dir: heldDir });
+        guestTurnSentDir = heldDir;
+        guestTurnSentAt = now;
+      }
       consumeBufferedDirForP1();
-    } else if (intentDir === null) {
-      guestAppliedDir = null;
+      return;
     }
-    if (actionable && heldDir !== null) consumeBufferedDirForP1();
-    guestWasActionable = actionable;
+    guestTurnSentDir = null;
+    const bufferedDir = getBufferedDirForP1(now);
+    if (bufferedDir !== null && me.requestTurn(bufferedDir, true)) {
+      sendToHost({ t: 'turn', dir: bufferedDir });
+      consumeBufferedDirForP1();
+    }
     return;
   }
+
   const p1CtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';
   const p1 = state.snakes.find(s => s.controller === p1CtrlId) || null;
   const p2 = state.controlMode === '2p' ? (state.snakes.find(s => s.controller === 'p2') || null) : null;
-  if (p1 !== trackedP1Snake) { trackedP1Snake = p1; p1WasActionable = false; p1AppliedDir = null; }
-  if (p2 !== trackedP2Snake) { trackedP2Snake = p2; p2WasActionable = false; p2AppliedDir = null; }
-  const p1Actionable = activePlay && !!(p1 && p1.alive);
-  const p2Actionable = activePlay && !!(p2 && p2.alive);
-  const p1HeldDir = p1Actionable ? getHeldDirForP1() : null;
-  const p1BufferedDir = p1Actionable && p1HeldDir === null ? getBufferedDirForP1(now) : null;
-  const p1IntentDir = p1HeldDir !== null ? p1HeldDir : p1BufferedDir;
-  if (p1Actionable && p1IntentDir !== null && (p1IntentDir !== p1AppliedDir || !p1WasActionable)) {
-    triggerLocalTurn(p1IntentDir);
-    p1AppliedDir = p1IntentDir;
-    consumeBufferedDirForP1();
-  } else if (p1IntentDir === null) {
-    p1AppliedDir = null;
+
+  if (activePlay && p1 && p1.alive) {
+    const joyDir = (touchJoy.active && touchJoy.dir !== null && touchJoy.dir !== undefined) ? touchJoy.dir : null;
+    const heldDir = joyDir !== null ? joyDir : getHeldDirForP1();
+    if (heldDir !== null) {
+      p1.requestTurn(heldDir, true);
+      consumeBufferedDirForP1();
+    } else {
+      const bufferedDir = getBufferedDirForP1(now);
+      if (bufferedDir !== null && p1.requestTurn(bufferedDir, true)) consumeBufferedDirForP1();
+    }
   }
-  if (p1Actionable && p1HeldDir !== null) consumeBufferedDirForP1();
-  const p2HeldDir = p2Actionable ? getHeldDirForP2() : null;
-  const p2BufferedDir = p2Actionable && p2HeldDir === null ? getBufferedDirForP2(now) : null;
-  const p2IntentDir = p2HeldDir !== null ? p2HeldDir : p2BufferedDir;
-  if (p2Actionable && p2IntentDir !== null && (p2IntentDir !== p2AppliedDir || !p2WasActionable)) {
-    if (p2) p2.requestTurn(p2IntentDir, true);
-    p2AppliedDir = p2IntentDir;
-    consumeBufferedDirForP2();
-  } else if (p2IntentDir === null) {
-    p2AppliedDir = null;
+  if (activePlay && p2 && p2.alive) {
+    const heldDir = getHeldDirForP2();
+    if (heldDir !== null) {
+      p2.requestTurn(heldDir, true);
+      consumeBufferedDirForP2();
+    } else {
+      const bufferedDir = getBufferedDirForP2(now);
+      if (bufferedDir !== null && p2.requestTurn(bufferedDir, true)) consumeBufferedDirForP2();
+    }
   }
-  if (p2Actionable && p2HeldDir !== null) consumeBufferedDirForP2();
-  p1WasActionable = p1Actionable;
-  p2WasActionable = p2Actionable;
 }
 
 window.addEventListener('keydown', e => {
@@ -697,9 +699,9 @@ function clearKeyboardInputState() {
   for (const code of Object.keys(keys)) keys[code] = false;
   heldDirCodes.length = 0;
   pendingDirPresses.length = 0;
-  p1AppliedDir = null;
-  p2AppliedDir = null;
-  guestAppliedDir = null;
+  guestTurnSnake = null;
+  guestTurnSentDir = null;
+  guestTurnSentAt = 0;
   updateBoostKeys();
 }
 window.addEventListener('blur', clearKeyboardInputState);

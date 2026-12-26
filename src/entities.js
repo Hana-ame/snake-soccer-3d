@@ -406,21 +406,23 @@ export class Snake {
     this.group.visible = true;
   }
 
-  // 转向意图（四向按键 / 触屏摇杆 / AI 选向）：目标永远是四向航向之一
+  // 转向意图（四向按键 / 触屏摇杆 / AI 选向）：目标永远是四向航向之一；返回是否被接受（供输入状态层重试/缓冲消费）
   requestTurn(newDir, immediate = false) {
-    if (newDir === null || newDir === undefined) return;
-    this.requestSteer(fineIndexFromCardinal(newDir));
+    if (newDir === null || newDir === undefined) return false;
+    return this.requestSteer(fineIndexFromCardinal(newDir));
   }
 
   // 四向锁定操舵：目标只能是四向航向（0/30/60/90 细索引）；传入任意其它细索引一律吸附到最近的四向。
   // 航向只在转弯途中经过中间角度（按 TURN_RADIUS 逐帧走圆弧），转完就锁定在四向上。
-  // 相对当前航向超过 ±TURN_MAX_ANGLE 的请求忽略（掉头必须绕弯，不能原地甩头）。
+  // 相对当前航向超过 ±TURN_MAX_ANGLE 的请求忽略（掉头必须绕弯，不能原地甩头），返回 false；
+  // 被接受时返回 true（包括目标已相同，表示当前意图已生效）。
   requestSteer(fineIdx) {
-    if (typeof fineIdx !== 'number' || !Number.isFinite(fineIdx)) return;
+    if (typeof fineIdx !== 'number' || !Number.isFinite(fineIdx)) return false;
     const raw = ((Math.round(fineIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
     const target = fineIndexFromCardinal(cardinalFromFine(raw));
-    if (Math.abs(fineAngleDiff(this.headingIdx, target)) > TURN_MAX_ANGLE + 1e-9) return;
+    if (Math.abs(fineAngleDiff(this.headingIdx, target)) > TURN_MAX_ANGLE + 1e-9) return false;
     this.steerTarget = target;
+    return true;
   }
 
   trimPolylineToLength() {

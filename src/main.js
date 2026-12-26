@@ -464,7 +464,9 @@ export function animate(now) {
   lastTime = now;
   const elapsed = now / 1000;
 
-  // Drain any remaining 60Hz simulation ticks right before rendering
+  // Reconcile held direction intent before simulation ticks (so input lands this frame),
+  // and again after ticks so a respawn during pumpSimulation consumes the press buffer immediately.
+  syncHeldTurnOnRespawn();
   pumpSimulation();
   syncHeldTurnOnRespawn();
   const netFrozen = state.controlMode === 'online' && net.paused;
