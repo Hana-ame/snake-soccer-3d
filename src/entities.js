@@ -4,7 +4,7 @@ import {
   RADIAL_SEGS, START_BODY_LEN, MIN_BOOST_LEN, MAX_BODY_LEN,
   BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES, SEVER_GHOST_TIME, SEVER_DASH_TIME,
   DIR_COUNT, DIR_STEP, TURN_RADIUS, FINE_DIRS,
-  fineIndexFromCardinal, cardinalFromFine, wrapAngleSigned, computeTurnDelta
+  fineIndexFromCardinal, cardinalFromFine, computeTurnDelta
 } from './config.js';
 import { state, aiConfig, net, inputState, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -417,29 +417,25 @@ export class Snake {
   }
 
   // 四向锁定操舵：目标只能是四向航向（0/30/60/90 细索引）；传入任意其它细索引一律吸附到最近的四向。
-  // 允许同一方向与左右 90° 转向（含转弯途中改向），但禁止 180° 直接回头：目标与当前航向夹角接近 π 时返回 false，
-  // 保持原操舵目标不变，玩家需要先转 90° 再转 90°。接受的目标只决定「朝哪转」，真实圆弧由固定 TURN_RADIUS 决定。
+  // 输入接受只比较离散四向索引（cardinal），不读取 headingAngle / 偏航角：
+  //   同向返回 true；相邻 90° 立即接受并按顺时针/逆时针设置 turnSign；对向（索引差 2）返回 false 且不改变操舵目标。
+  // 接受的目标只决定「朝哪转」，真实圆弧由固定 TURN_RADIUS 决定。
   requestSteer(fineIdx) {
     if (typeof fineIdx !== 'number' || !Number.isFinite(fineIdx)) return false;
     const raw = ((Math.round(fineIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
-    const target = fineIndexFromCardinal(cardinalFromFine(raw));
-    const sameTarget = target === this.steerTarget;
-    const targetAngle = FINE_DIRS[target].angle;
-    const dAng = wrapAngleSigned(targetAngle - this.headingAngle);
-    if (sameTarget) {
-      const err = wrapAngleSigned(targetAngle - this.headingAngle);
-      if (this.turnSign !== 0 || Math.abs(err) <= 1e-7) return true;
-    }
-    if (Math.abs(dAng) <= 1e-7) {
-      this.steerTarget = target;
-      this.turnSign = 0;
-      return true;
-    }
-    if (Math.abs(dAng) >= Math.PI - DIR_STEP * 0.5) {
-      // 180° 直接回头禁止：不改变 steerTarget / turnSign，返回 false 让输入层知道本次请求未被接受。
+    const requested = cardinalFromFine(raw);
+    const target = fineIndexFromCardinal(requested);
+    const current = cardinalFromFine(this.steerTarget);
+    const diff = (requested - current + 4) % 4;
+    if (diff === 2) {
+      // 180° 直接回头（离散对向）禁止：不改变 steerTarget / turnSign，返回 false 让输入层知道本次请求未被接受。
       return false;
     }
-    this.turnSign = dAng > 0 ? 1 : -1;
+    if (diff === 0) {
+      this.steerTarget = target;
+      return true;
+    }
+    this.turnSign = diff === 1 ? 1 : -1;
     this.steerTarget = target;
     return true;
   }

@@ -50,7 +50,7 @@ export function wrapAnglePositive(a) {
   return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
 // 沿目标方向计算一帧的真实圆弧转角：转弯半径固定为 TURN_RADIUS（ω = v / R）。
-// 目标由 Snake.requestSteer 接受（同向或 90° 转向；180° 直接回头会被拒绝）；turnSign 锁定画弧侧到转完。
+// 目标由 Snake.requestSteer 按离散四向索引接受（同向或 90° 转向；对向 180° 直接回头会被拒绝）；turnSign 锁定画弧侧到转完。
 export function computeTurnDelta(headingAngle, steerTarget, turnSign, maxStep) {
   const targetAngle = FINE_DIRS[steerTarget].angle;
   const dAng = wrapAngleSigned(targetAngle - headingAngle);
