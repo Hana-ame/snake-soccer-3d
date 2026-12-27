@@ -481,16 +481,16 @@ window.addEventListener('resize', () => {
 // 1) held-key 状态层：heldDirCodes 按按下顺序记录当前仍按住的方向键（最近按下优先，last-input priority）。
 //    期望方向永远是「当前按住键里最后按下的那个」，不是一次性 keydown 事件。
 // 2) 持续对账：只要键还按着，每次按键变化以及每一帧都把期望方向交给蛇的四向操舵请求。
-//    如果这一帧因为当前航向夹角超过 TURN_MAX_ANGLE 被拒绝，后续帧会继续重试；航向一旦转进可转范围自动生效，
-//    不会因为缓存了“已应用方向”而把按住的方向吞掉。
+//    任意四向目标（含 180° 掉头）都会被接受并沿固定 TURN_RADIUS 走真实圆弧；持续对账保证复活/转向途中不吞意图。
 // 3) 松开当前键：自动回退到仍按住的较早按键并立刻生效；全部松开后保持蛇当前方向（标准贪吃蛇行为）。
 // 4) 短时 press buffer：不可操作期间（死亡等复活 / 暂停 / 回放）按下方向键保留 150ms，
 //    恢复可操作第一帧若没有按住键则尝试消费这笔 press；只有蛇真正接受转向请求才消费，过期丢弃。
+// 5) 窗口失焦后如果浏览器只补发 e.repeat 的 keydown，也会把仍按住的方向键重新补回 heldDirCodes。
 const KEY_DIR_MAP = { KeyD: 0, KeyS: 1, KeyA: 2, KeyW: 3, ArrowRight: 0, ArrowDown: 1, ArrowLeft: 2, ArrowUp: 3 };
 const P1_WASD_CODES = new Set(['KeyD', 'KeyS', 'KeyA', 'KeyW']);
 const P2_ARROW_CODES = new Set(['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']);
 const DIR_INPUT_BUFFER_MS = 150;
-const GUEST_TURN_RESEND_MS = 80; // 房客按住方向键期间周期性重发转向意图（防房主端当时因转弯限制拒绝后丢意图）
+const GUEST_TURN_RESEND_MS = 120; // 房客按住方向键期间兜底重发；若快照显示房主目标未跟上则 30ms 后立刻补发
 const heldDirCodes = [];
 const pendingDirPresses = []; // { code, at }：最近按下、尚未消费的方向键 press
 let guestTurnSnake = null, guestTurnSentDir = null, guestTurnSentAt = 0;
@@ -501,11 +501,16 @@ function prunePendingDirPresses(now) {
   }
 }
 
-function noteDirKeyPress(code, now) {
+function noteDirKeyHeld(code) {
   if (!(code in KEY_DIR_MAP)) return;
   const i = heldDirCodes.indexOf(code);
   if (i >= 0) heldDirCodes.splice(i, 1);
   heldDirCodes.push(code);
+}
+
+function noteDirKeyPress(code, now) {
+  if (!(code in KEY_DIR_MAP)) return;
+  noteDirKeyHeld(code);
   pendingDirPresses.push({ code, at: now });
   prunePendingDirPresses(now);
 }
@@ -585,19 +590,25 @@ export function syncHeldTurnOnRespawn() {
     const joyDir = (touchJoy.active && touchJoy.dir !== null && touchJoy.dir !== undefined) ? touchJoy.dir : null;
     const heldDir = joyDir !== null ? joyDir : getHeldDirForP1();
     if (heldDir !== null) {
-      me.requestTurn(heldDir, true);
-      if (heldDir !== guestTurnSentDir || now - guestTurnSentAt >= GUEST_TURN_RESEND_MS) {
+      const accepted = me.requestTurn(heldDir, true);
+      const hostMismatch = (me.hostTurnDir !== null && me.hostTurnDir !== undefined) && me.hostTurnDir !== heldDir;
+      const needResend = heldDir !== guestTurnSentDir
+        || (hostMismatch && now - guestTurnSentAt >= 30)
+        || now - guestTurnSentAt >= GUEST_TURN_RESEND_MS;
+      if (needResend) {
         sendToHost({ t: 'turn', dir: heldDir });
         guestTurnSentDir = heldDir;
         guestTurnSentAt = now;
       }
-      consumeBufferedDirForP1();
+      if (accepted) consumeBufferedDirForP1();
       return;
     }
     guestTurnSentDir = null;
     const bufferedDir = getBufferedDirForP1(now);
     if (bufferedDir !== null && me.requestTurn(bufferedDir, true)) {
       sendToHost({ t: 'turn', dir: bufferedDir });
+      guestTurnSentDir = bufferedDir;
+      guestTurnSentAt = now;
       consumeBufferedDirForP1();
     }
     return;
@@ -611,8 +622,7 @@ export function syncHeldTurnOnRespawn() {
     const joyDir = (touchJoy.active && touchJoy.dir !== null && touchJoy.dir !== undefined) ? touchJoy.dir : null;
     const heldDir = joyDir !== null ? joyDir : getHeldDirForP1();
     if (heldDir !== null) {
-      p1.requestTurn(heldDir, true);
-      consumeBufferedDirForP1();
+      if (p1.requestTurn(heldDir, true)) consumeBufferedDirForP1();
     } else {
       const bufferedDir = getBufferedDirForP1(now);
       if (bufferedDir !== null && p1.requestTurn(bufferedDir, true)) consumeBufferedDirForP1();
@@ -621,8 +631,7 @@ export function syncHeldTurnOnRespawn() {
   if (activePlay && p2 && p2.alive) {
     const heldDir = getHeldDirForP2();
     if (heldDir !== null) {
-      p2.requestTurn(heldDir, true);
-      consumeBufferedDirForP2();
+      if (p2.requestTurn(heldDir, true)) consumeBufferedDirForP2();
     } else {
       const bufferedDir = getBufferedDirForP2(now);
       if (bufferedDir !== null && p2.requestTurn(bufferedDir, true)) consumeBufferedDirForP2();
@@ -643,7 +652,9 @@ window.addEventListener('keydown', e => {
   if (typingInField) return;
   const wasDown = !!keys[e.code];
   keys[e.code] = true;
-  if (!wasDown && !e.repeat) noteDirKeyPress(e.code, performance.now());
+  const nowKey = performance.now();
+  if (!wasDown && !e.repeat) noteDirKeyPress(e.code, nowKey);
+  else if (e.repeat && (e.code in KEY_DIR_MAP) && !heldDirCodes.includes(e.code)) noteDirKeyHeld(e.code);
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     if (state.gameState === 'playing') e.preventDefault();
   }
@@ -735,9 +746,13 @@ function triggerLocalTurn(nd) {
   if (nd === null || nd === undefined || state.gameState !== 'playing') return;
   if (state.controlMode === 'online' && net.paused) return;
   if (state.controlMode === 'online' && net.role === 'guest') {
-    sendToHost({ t: 'turn', dir: nd });
     const me = state.snakes.find(s => s.controller === net.myId);
+    const nowTurn = performance.now();
+    sendToHost({ t: 'turn', dir: nd });
     if (me && me.alive) me.requestTurn(nd, true);
+    guestTurnSnake = me || null;
+    guestTurnSentDir = nd;
+    guestTurnSentAt = nowTurn;
     return;
   }
   const myCtrlId = (state.controlMode === 'online' && net.role === 'host') ? 'host' : 'p1';

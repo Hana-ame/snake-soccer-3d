@@ -1118,6 +1118,7 @@ export function applyReplayFrame(frame) {
       s.headingIdx = (typeof fs.hd === 'number') ? fs.hd : fineIndexFromCardinal(fs.d);
       s.headingAngle = FINE_DIRS[s.headingIdx].angle;
       s.steerTarget = s.headingIdx;
+      s.turnSign = 0;
       s.lastPathHeading = s.headingIdx;
       s.visualAngle = s.headingAngle;
       s.points = fs.pts.map(p => ({ x: p.x, z: p.z }));

@@ -1,7 +1,7 @@
 // ==================== 主入口：比赛流程与 60Hz 固定步长模拟/渲染循环 ====================
 import {
   FIELD_PRESETS, FINE_DIRS, SNAKE_BASE_SPEED, MATCH_DURATION, FIXED_DT, SNAKE_HEAD_CENTER_Y, SNAKE_HEAD_R,
-  TURN_RADIUS, DIR_STEP, DIR_COUNT, cardinalFromFine, BALL_BASE_R, BALL_GRAVITY, BALL_BOUNCE_MIN_VY, BALL_GROUND_RESTITUTION
+  TURN_RADIUS, DIR_STEP, DIR_COUNT, cardinalFromFine, computeTurnDelta, BALL_BASE_R, BALL_GRAVITY, BALL_BOUNCE_MIN_VY, BALL_GROUND_RESTITUTION
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -414,10 +414,9 @@ export function stepGuestLocalSnake(s, dt) {
   const boundW = state.suddenDeath ? Math.max(12, state.HALF_W - state.shrinkInset) : state.HALF_W;
   const boundH = state.suddenDeath ? Math.max(8, state.HALF_H - state.shrinkInset * 0.72) : state.HALF_H;
   const targetAngle = FINE_DIRS[s.steerTarget].angle;
-  let dAng = targetAngle - s.headingAngle;
-  dAng = ((dAng + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
   const maxStep = (spd / TURN_RADIUS) * dt;
-  const delta = Math.abs(dAng) > 1e-7 ? Math.max(-maxStep, Math.min(maxStep, dAng)) : 0;
+  const turn = computeTurnDelta(s.headingAngle, s.steerTarget, s.turnSign, maxStep);
+  const delta = turn.delta;
   const subCount = Math.max(1, Math.ceil(Math.abs(delta) / (DIR_STEP * 0.999)));
   const subTurn = delta / subCount;
   const subDist = (spd * dt) / subCount;
@@ -451,7 +450,13 @@ export function stepGuestLocalSnake(s, dt) {
       if (s.points.length > 0) { s.points[0].x = s.x; s.points[0].z = s.z; }
     }
   }
-  s.headingAngle = ((s.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  if (turn.arrived) {
+    if (s.turnSign !== 0) s.lastTurnSign = s.turnSign;
+    s.turnSign = 0;
+    s.headingAngle = targetAngle;
+  } else {
+    s.headingAngle = ((s.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  }
   s.headingIdx = Math.round(s.headingAngle / DIR_STEP) % DIR_COUNT;
   s.dir = cardinalFromFine(s.headingIdx);
   s.visualAngle = FINE_DIRS[s.headingIdx].angle;

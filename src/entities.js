@@ -3,10 +3,10 @@ import {
   DIRS, SNAKE_BASE_SPEED, SNAKE_BOOST_SPEED, SNAKE_HEAD_R, SNAKE_BODY_R, SNAKE_HEAD_CENTER_Y,
   RADIAL_SEGS, START_BODY_LEN, MIN_BOOST_LEN, MAX_BODY_LEN,
   BOOST_SHRINK_RATE, POOP_INTERVAL, POWERUP_TYPES, SEVER_GHOST_TIME, SEVER_DASH_TIME,
-  DIR_COUNT, DIR_STEP, TURN_RADIUS, TURN_MAX_ANGLE, FINE_DIRS,
-  fineIndexFromCardinal, cardinalFromFine, fineAngleDiff
+  DIR_COUNT, DIR_STEP, TURN_RADIUS, FINE_DIRS,
+  fineIndexFromCardinal, cardinalFromFine, wrapAngleSigned, computeTurnDelta
 } from './config.js';
-import { state, aiConfig, net, inputState, touchJoy, extraBall, hooks } from './state.js';
+import { state, aiConfig, net, inputState, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
 import {
   scene, eyeWhiteGeo, eyePupilGeo, foodGeo, particleGeo,
@@ -339,6 +339,8 @@ export class Snake {
     this.headingIdx = fineIndexFromCardinal(this.spawnDir);         // 细方向网格航向（每格 3°）
     this.headingAngle = FINE_DIRS[this.headingIdx].angle;           // 连续航向角（转向积累用）
     this.steerTarget = this.headingIdx;                             // 当前操舵目标（细网格索引）
+    this.turnSign = 0;                                              // 当前转向侧（+1/-1，0=已对准目标）；180° 掉头时锁定一侧
+    this.lastTurnSign = 1;                                          // 上次转向侧（中轴线上 180° 掉头的确定性回退）
     this.lastPathHeading = this.headingIdx;                         // 最近一次写入蛇身折线的航向
     this.visualAngle = this.headingAngle;
     this.turnDistAccum = 1.0;
@@ -373,6 +375,8 @@ export class Snake {
     this.headingIdx = fineIndexFromCardinal(this.spawnDir);
     this.headingAngle = FINE_DIRS[this.headingIdx].angle;
     this.steerTarget = this.headingIdx;
+    this.turnSign = 0;
+    this.lastTurnSign = 1;
     this.lastPathHeading = this.headingIdx;
     this.visualAngle = this.headingAngle;
     this.turnDistAccum = 1.0;
@@ -413,14 +417,33 @@ export class Snake {
   }
 
   // 四向锁定操舵：目标只能是四向航向（0/30/60/90 细索引）；传入任意其它细索引一律吸附到最近的四向。
-  // 航向只在转弯途中经过中间角度（按 TURN_RADIUS 逐帧走圆弧），转完就锁定在四向上。
-  // 相对当前航向超过 ±TURN_MAX_ANGLE 的请求忽略（掉头必须绕弯，不能原地甩头），返回 false；
-  // 被接受时返回 true（包括目标已相同，表示当前意图已生效）。
+  // 任意四向目标（包括 180° 对向）都必须立即接受：方向只决定「朝哪转」，真实圆弧由 TURN_RADIUS 决定。
+  // 180° 时两条半圆等长，必须确定性锁定转向侧（turnSign）：优先朝球场中心一侧画弧，中轴线上沿用上次转向侧，
+  // 一旦开始掉头就锁定到转完或玩家改目标为止，避免浮点误差造成左右抖动与联机主客分叉。
   requestSteer(fineIdx) {
     if (typeof fineIdx !== 'number' || !Number.isFinite(fineIdx)) return false;
     const raw = ((Math.round(fineIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
     const target = fineIndexFromCardinal(cardinalFromFine(raw));
-    if (Math.abs(fineAngleDiff(this.headingIdx, target)) > TURN_MAX_ANGLE + 1e-9) return false;
+    const sameTarget = target === this.steerTarget;
+    if (sameTarget) {
+      const err = wrapAngleSigned(FINE_DIRS[target].angle - this.headingAngle);
+      if (this.turnSign !== 0 || Math.abs(err) <= 1e-7) return true;
+    }
+    const targetAngle = FINE_DIRS[target].angle;
+    const dAng = wrapAngleSigned(targetAngle - this.headingAngle);
+    if (Math.abs(dAng) <= 1e-7) {
+      this.steerTarget = target;
+      this.turnSign = 0;
+      return true;
+    }
+    if (Math.abs(dAng) >= Math.PI - DIR_STEP * 0.5) {
+      // +1 侧法向为 (-hz, hx)，与指向球场中心的向量 (-x, -z) 点积 = hz*x - hx*z
+      const hx = Math.cos(this.headingAngle), hz = Math.sin(this.headingAngle);
+      const inward = hz * this.x - hx * this.z;
+      this.turnSign = Math.abs(inward) > 0.5 ? (inward > 0 ? 1 : -1) : (this.lastTurnSign || 1);
+    } else {
+      this.turnSign = dAng > 0 ? 1 : -1;
+    }
     this.steerTarget = target;
     return true;
   }
@@ -741,10 +764,7 @@ export class Snake {
     let wantsBoost = false;
     if (this.controller === 'p1' || this.controller === 'host') {
       wantsBoost = inputState.p1Boost;
-      // 触屏摇杆同样是四向锁定：只把主轴四向交给 requestTurn
-      if (touchJoy.active && touchJoy.dir !== null && touchJoy.dir !== undefined) {
-        this.requestTurn(touchJoy.dir);
-      }
+      // 触屏摇杆方向由 src/ui.js 的 syncHeldTurnOnRespawn 每帧统一对账，避免与键盘/联机输入双入口冲突
     } else if (this.controller === 'p2') {
       wantsBoost = inputState.p2Boost;
     } else if (this.controller !== 'ai') {
@@ -800,10 +820,9 @@ export class Snake {
     // 一帧总转角可能超过 3°（冲刺时更大），因此按 ≤3° 切成若干子步：每个子步转 ≤DIR_STEP、沿该细网格航向推进，
     // 每个 3° 格变化都把真实位置写入蛇身折线——整段圆弧上每一格 3° 都有采样点，撞击法向/切向逐格连续变化（切削球）。
     const targetAngle = FINE_DIRS[this.steerTarget].angle;
-    let dAng = targetAngle - this.headingAngle;
-    dAng = ((dAng + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
     const maxStep = (speed / TURN_RADIUS) * dt;
-    const turnStep = Math.abs(dAng) > 1e-7 ? Math.max(-maxStep, Math.min(maxStep, dAng)) : 0;
+    const turn = computeTurnDelta(this.headingAngle, this.steerTarget, this.turnSign, maxStep);
+    const turnStep = turn.delta;
     const subCount = Math.max(1, Math.ceil(Math.abs(turnStep) / (DIR_STEP * 0.999)));
     const subTurn = turnStep / subCount;
     const subDist = (speed * dt) / subCount;
@@ -860,7 +879,13 @@ export class Snake {
       }
     }
 
-    this.headingAngle = ((this.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    if (turn.arrived) {
+      if (this.turnSign !== 0) this.lastTurnSign = this.turnSign;
+      this.turnSign = 0;
+      this.headingAngle = targetAngle;
+    } else {
+      this.headingAngle = ((this.headingAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    }
     this.headingIdx = Math.round(this.headingAngle / DIR_STEP) % DIR_COUNT;
     this.dir = cardinalFromFine(this.headingIdx);
     this.visualAngle = FINE_DIRS[this.headingIdx].angle;

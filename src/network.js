@@ -1,7 +1,7 @@
 // ==================== PeerJS P2P 多人联机大厅与状态同步 ====================
 import {
   PEER_PREFIX, FIELD_PRESETS, FIELD_THEMES, AI_PRESETS, IQ_LABELS, EMOTE_LIST,
-  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, FINE_DIRS, DIR_COUNT, fineIndexFromCardinal
+  MATCH_DURATION, SNAKE_BASE_SPEED, POWERUP_TYPES, BALL_BASE_R, FINE_DIRS, DIR_COUNT, fineIndexFromCardinal, cardinalFromFine
 } from './config.js';
 import { state, net, aiConfig, defaultNick, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -888,6 +888,8 @@ export function broadcastStateToGuest() {
       z: Math.round(s.z * 100) / 100,
       d: s.dir,
       hd: s.headingIdx,
+      st: cardinalFromFine(s.steerTarget),
+      ts: s.turnSign,
       b: s.boosting ? 1 : 0,
       l: Math.round(s.bodyLength * 10) / 10,
       sp: Math.round((s.currentSpeed || SNAKE_BASE_SPEED) * 10) / 10,
@@ -1110,6 +1112,7 @@ export function applyGuestSnapshot(stRaw) {
     if (!s) continue;
     const mine = s.controller === net.myId;
     const mySteerTarget = s.steerTarget;
+    const myTurnSign = s.turnSign;
     const prevAlive = s.alive;
     s.alive = !!sn.a;
     s.x = sn.x; s.z = sn.z;
@@ -1120,7 +1123,24 @@ export function applyGuestSnapshot(stRaw) {
     // 但复活（!prevAlive -> alive）或进球暂停结束复位瞬间必须把 steerTarget 复位为快照航向，
     // 否则死亡/进球前按下的陈旧转向意图会在新出生点把本地预测立刻拐错方向。
     const resetNow = (s.alive && !prevAlive) || (wasGoalPause && st.gs === 'playing');
-    s.steerTarget = mine ? (resetNow ? s.headingIdx : mySteerTarget) : s.headingIdx;
+    if (mine) {
+      // 自己的蛇保留本地转向意图与预测；如果房主已收到同一转向目标，则跟随房主锁定的 turnSign，
+      // 保证 180° 掉头时主客画弧方向一致（尤其球场中轴线附近）。
+      s.steerTarget = resetNow ? s.headingIdx : mySteerTarget;
+      const hostSteer = (typeof sn.st === 'number') ? fineIndexFromCardinal(sn.st) : null;
+      if (resetNow) {
+        s.turnSign = 0;
+        s.lastTurnSign = 1;
+      } else if (hostSteer === s.steerTarget) {
+        s.turnSign = (sn.ts === 1 || sn.ts === -1) ? sn.ts : 0;
+      } else {
+        s.turnSign = myTurnSign;
+      }
+      s.hostTurnDir = (typeof sn.st === 'number') ? sn.st : null;
+    } else {
+      s.steerTarget = s.headingIdx;
+      s.turnSign = 0;
+    }
     s.lastPathHeading = s.headingIdx;
     s.visualAngle = s.headingAngle;
     s.boosting = !!sn.b;

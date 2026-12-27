@@ -27,7 +27,7 @@ export const DIRS = [
 ];
 
 // ==================== 四向锁定 + 真实转弯半径 ====================
-// 操控目标永远锁定为四向之一（DIRS：右/下/左/上），蛇不会沿任意角度直线走。
+// 四向锁定（任何时刻都能按任意四向，含 180° 对向掉头；方向只决定目标，真实圆弧由固定 TURN_RADIUS 决定）；
 // 换向不是瞬间 90° 甩头：按固定转弯半径 TURN_RADIUS 逐帧打方向（ω = v / R），走真实圆弧；
 // 转弯途中航向量化在 DIR_COUNT 格细网格上（每格 3°），让撞球的法向/切向连续变化（切削球）且蛇身圆弧对齐。
 // 每帧总转角可能超过 3°（冲刺时更大），Snake.update 会把一帧切成若干 ≤3° 的子步积分：每个 3° 格都真实推进并写入蛇身折线。
@@ -36,7 +36,6 @@ export const DIRS = [
 export const DIR_COUNT = 120;
 export const DIR_STEP = (Math.PI * 2) / DIR_COUNT;
 export const TURN_RADIUS = 1.5;
-export const TURN_MAX_ANGLE = Math.PI * (100 / 180); // 转向意图相对当前航向的最大夹角（不能原地掉头）
 export const CARDINAL_STEP = DIR_COUNT / 4;
 export const FINE_DIRS = Array.from({ length: DIR_COUNT }, (_, i) => {
   const angle = i * DIR_STEP;
@@ -44,10 +43,27 @@ export const FINE_DIRS = Array.from({ length: DIR_COUNT }, (_, i) => {
 });
 export function fineIndexFromCardinal(k) { return (((k % 4) + 4) % 4) * CARDINAL_STEP; }
 export function cardinalFromFine(i) { return Math.round((((i % DIR_COUNT) + DIR_COUNT) % DIR_COUNT) / CARDINAL_STEP) % 4; }
-export function fineAngleDiff(fromIdx, toIdx) {
-  let d = (((toIdx - fromIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
-  if (d > DIR_COUNT / 2) d -= DIR_COUNT;
-  return d * DIR_STEP;
+export function wrapAngleSigned(a) {
+  return ((a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+}
+export function wrapAnglePositive(a) {
+  return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+}
+// 沿目标方向计算一帧的真实圆弧转角：转弯半径固定为 TURN_RADIUS（ω = v / R）。
+// 任意四向目标（含 180° 掉头）都合法；180° 的转向侧由 Snake.requestSteer 锁定在 turnSign，
+// 转完后才清零，避免浮点误差让左右侧来回翻转。
+export function computeTurnDelta(headingAngle, steerTarget, turnSign, maxStep) {
+  const targetAngle = FINE_DIRS[steerTarget].angle;
+  const dAng = wrapAngleSigned(targetAngle - headingAngle);
+  if (Math.abs(dAng) <= 1e-7) return { delta: 0, arrived: true };
+  if (turnSign !== 0) {
+    const remaining = wrapAnglePositive((targetAngle - headingAngle) * turnSign);
+    if (remaining <= 1e-7) return { delta: 0, arrived: true };
+    const step = Math.min(maxStep, remaining);
+    return { delta: turnSign * step, arrived: remaining <= maxStep + 1e-7 };
+  }
+  const delta = Math.max(-maxStep, Math.min(maxStep, dAng));
+  return { delta, arrived: Math.abs(dAng) <= maxStep + 1e-7 };
 }
 
 // 蛇移动与成长参数
