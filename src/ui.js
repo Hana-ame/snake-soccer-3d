@@ -1,7 +1,7 @@
 // ==================== HUD、菜单交互、AI 编辑器与键鼠/触屏输入 ====================
 import {
   DIRS, SNAKE_BASE_SPEED, MIN_BOOST_LEN, AI_PRESETS, IQ_LABELS,
-  DEFAULT_CUSTOM_AI_CODE, EMOTE_LIST,
+  DEFAULT_CUSTOM_AI_CODE, EMOTE_LIST, goalBasePointsAt,
   fineIndexFromCardinal
 } from './config.js';
 import { state, aiConfig, net, defaultNick, keys, inputState, touchJoy, hooks } from './state.js';
@@ -77,12 +77,14 @@ export function updateHUD() {
 
   const bar = document.getElementById('powerup-bar');
   const pills = [];
+  const goalBase = goalBasePointsAt(state.timeLeft);
+  pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-amber-200">⚽ 进球基础 ${goalBase}分</span>`);
   if (p1 && p1.alive) {
     if (p1.buffs.power > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-orange-300">⚡ 爆射 ${p1.buffs.power.toFixed(1)}s</span>`);
     if (p1.buffs.shield > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-sky-300">🛡️ 护盾 ${p1.buffs.shield.toFixed(1)}s</span>`);
     if (p1.buffs.magnet > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-purple-300">🧲 磁铁 ${p1.buffs.magnet.toFixed(1)}s</span>`);
   }
-  if (state.giantBallTimer > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-amber-300">💣 巨型足球 ${state.giantBallTimer.toFixed(1)}s</span>`);
+  if (state.giantBallTimer > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-amber-300">💣 巨型足球(进球×2) ${state.giantBallTimer.toFixed(1)}s</span>`);
   if (state.freezeTeamTimer.red > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 红队冰冻 ${state.freezeTeamTimer.red.toFixed(1)}s</span>`);
   if (state.freezeTeamTimer.blue > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 蓝队冰冻 ${state.freezeTeamTimer.blue.toFixed(1)}s</span>`);
 

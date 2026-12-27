@@ -82,7 +82,7 @@ if (!/release\s*\{[\s\S]*?signingConfig\s+signingConfigs\.release/.test(gradle))
   gradle = gradle.replace(/(buildTypes\s*\{[\s\S]*?release\s*\{)/, '$1\n            signingConfig signingConfigs.release');
 }
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8'));
-const versionName = String(pkg.version || '1.2.0').slice(0, 32);
+const versionName = String(pkg.version || '1.3.0').slice(0, 32);
 const semverParts = versionName.split('.').map(n => parseInt(n, 10) || 0);
 const derivedVersionCode = semverParts[0] * 10000 + semverParts[1] * 100 + semverParts[2];
 const versionCode = /^\d+$/.test(String(process.env.ANDROID_VERSION_CODE || '')) ? String(process.env.ANDROID_VERSION_CODE) : String(derivedVersionCode);

@@ -1,6 +1,6 @@
 {
   "name": "snake-soccer-3d",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "Snake Soccer 3D - Unified GitHub Pages Web + Tauri v2 Windows .exe Repo",

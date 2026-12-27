@@ -1,13 +1,13 @@
 // ==================== 纯刚体足球物理（含香蕉球/冰面/弹球柱/双球/缩圈）、表情气泡、狂欢事件与慢动作回放 ====================
 import {
   FIELD_THEMES, DIRS, FINE_DIRS, fineIndexFromCardinal, GOAL_DEPTH, POST_R, SNAKE_HEAD_R, SNAKE_BODY_R,
-  BALL_BASE_R, BALL_LINEAR_DRAG, BALL_MAX_SPEED,
+  BALL_BASE_R, BALL_GIANT_SCALE, POWER_SHOT_RESTITUTION, BALL_LINEAR_DRAG, BALL_MAX_SPEED,
   WALL_RESTITUTION, NET_RESTITUTION,
   BALL_GRAVITY, BALL_AIR_DRAG, BALL_GROUND_RESTITUTION, BALL_BOUNCE_MIN_VY,
   BALL_SNAKE_FRICTION, BALL_BALL_FRICTION, MAGNUS_COEFF, BALL_SPIN_DECAY, BALL_SPIN_MAX,
   GOAL_HEIGHT, CAGE_HEIGHT, WALL_THICKNESS, NET_THICKNESS, BUMPER_HEIGHT, SNAKE_HEAD_CENTER_Y,
   BUMPER_RESTITUTION, LASER_RESTITUTION,
-  GOAL_BASE_POINTS, GOAL_KILL_BONUS, GOAL_ALIVE_SECONDS_PER_POINT
+  goalBasePointsAt, GOAL_KILL_BONUS, GOAL_ALIVE_SECONDS_PER_POINT, GOAL_GIANT_MULTIPLIER
 } from './config.js';
 import { state, net, ball, extraBall, hooks } from './state.js';
 import { sfx } from './audio.js';
@@ -121,7 +121,7 @@ function resetOutOfBoundsBall(b) {
   b.x = 0;
   b.z = (b === extraBall && Math.hypot(ball.x, ball.z) < 3.0) ? (Math.random() < 0.5 ? -3.2 : 3.2) : 0;
   b.y = b.r; b.vy = 0; b.vx = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0; b.idleTimer = 0;
-  b.kills = 0; b.aliveTime = 0; // 重新发球，动态进球分累计清零
+  b.kills = 0; b.aliveTime = 0; b.powerFlash = 0; // 重新发球，动态进球分累计清零
   b.mesh.visible = true;
   b.meshGroup.position.set(b.x, b.y, b.z);
   if (b.shadow) { b.shadow.position.y = 0.03 - b.y; b.shadow.scale.setScalar(BALL_BASE_R * 1.12); }
@@ -135,7 +135,7 @@ export function stepSingleBall(b, dt, checkGoal) {
   const themeSpec = FIELD_THEMES[state.fieldTheme] || FIELD_THEMES.classic;
   // 球存活计时：只在活跃比赛步进时累加（进球回放/暂停阶段不计时）
   if (checkGoal) b.aliveTime = (b.aliveTime || 0) + dt;
-  const targetR = (b === ball && state.giantBallTimer > 0) ? BALL_BASE_R * 1.72 : BALL_BASE_R;
+  const targetR = (b === ball && state.giantBallTimer > 0) ? BALL_BASE_R * BALL_GIANT_SCALE : BALL_BASE_R;
   b.r += (targetR - b.r) * Math.min(1, dt * 8);
   b.meshGroup.scale.setScalar(b.r / BALL_BASE_R);
 
@@ -261,6 +261,7 @@ export function stepSingleBall(b, dt, checkGoal) {
     b.shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - airH * 0.055));
   }
   if (b.ring) b.ring.position.y = 0.08 - b.y;
+  if (b.powerFlash > 0) b.powerFlash = Math.max(0, b.powerFlash - dt);
   const bSpd = Math.hypot(b.vx, b.vz);
   const spinMag = Math.hypot(b.wx, b.wy, b.wz);
   if (!grounded && spinMag > 0.05) {
@@ -271,7 +272,11 @@ export function stepSingleBall(b, dt, checkGoal) {
     _spinAxis.set(b.vz, 0, -b.vx).normalize();
     b.mesh.rotateOnWorldAxis(_spinAxis, (bSpd * dt) / b.r);
   }
-  if (b === ball) {
+  if (b.powerFlash > 0) {
+    // 火焰爆射命中后的短暂火焰金圈（按 powerFlash 剩余时间渐隐，纯视觉）
+    b.ring.material.color.setHex(0xff5a1f);
+    b.ring.material.opacity = Math.min(0.95, 0.35 + b.powerFlash * 1.4);
+  } else if (b === ball) {
     const curving = spinMag > 2.2;
     b.ring.material.color.setHex(curving ? 0x22d3ee : 0xf97316);
     b.ring.material.opacity = bSpd > 2.2 ? Math.min(0.88, (bSpd - 2.2) / 14) : 0;
@@ -469,7 +474,8 @@ export function resolveCollisions(dt) {
         b.z = s.z + nz * (minHeadBall + 0.02);
 
         const snakeMass = 0.75 + Math.pow(s.bodyLength, 0.85) * 0.28;
-        const e = s.buffs.power > 0 ? 1.65 : 1.15;
+        const hasPowerShot = s.buffs.power > 0;
+        const e = hasPowerShot ? POWER_SHOT_RESTITUTION : 1.15;
 
         const rvx = b.vx - s.vx;
         const rvy = b.vy;
@@ -519,10 +525,18 @@ export function resolveCollisions(dt) {
           b.vz *= k;
           postSpeed = BALL_MAX_SPEED;
         }
-        if (postSpeed > 18 || s.buffs.power > 0) {
+        if (hasPowerShot) {
+          // 火焰爆射命中：更强的爆发反馈（火焰金圈、橙色爆粒、震屏与更重的音效），让爆射效果一眼可见
+          b.powerFlash = 0.45;
+          sfx.play('powerkick');
+          state.screenShake = Math.max(state.screenShake, 0.55);
+          spawnParticles(b.x, b.y + 0.2, b.z, 0xff5a1f, 8, 13);
+          spawnParticles(b.x, b.y + 0.2, b.z, 0xffe066, 8, 11);
+          spawnParticles(b.x, b.y, b.z, Math.hypot(b.wx, b.wy, b.wz) > 3.5 ? 0x22d3ee : 0xff9a3c, 8, 10);
+        } else if (postSpeed > 18) {
           sfx.play('powerkick');
           state.screenShake = Math.max(state.screenShake, 0.22);
-          spawnParticles(b.x, b.y, b.z, Math.hypot(b.wx, b.wy, b.wz) > 3.5 ? 0x22d3ee : 0xf97316, 10, 9);
+          spawnParticles(b.x, b.y, b.z, Math.hypot(b.wx, b.wy, b.wz) > 3.5 ? 0x22d3ee : 0xf97316, 8, 9);
         } else {
           sfx.play('kick');
           spawnParticles(b.x, b.y, b.z, 0xffffff, 5, 5);
@@ -726,20 +740,29 @@ export function applyPowerup(snake, spec) {
 }
 
 // ==================== SCORING & FLOW ====================
-// 进球动态得分：基础 GOAL_BASE_POINTS + 本球本次存活期间碾死的蛇数×GOAL_KILL_BONUS
-// + 本球本次存活时间每满 GOAL_ALIVE_SECONDS_PER_POINT 秒 +1（双球各自独立统计，重新发球清零）。
+// 进球动态得分：基础分随比赛时间从 1 分升至 5 分（goalBasePointsAt(state.timeLeft)）
+// + 本球本次存活期间碾死的蛇数×GOAL_KILL_BONUS + 本球本次存活时间每满 GOAL_ALIVE_SECONDS_PER_POINT 秒 +1
+// 巨型足球生效期间进球，整球总得分 ×GOAL_GIANT_MULTIPLIER（2倍，难进但高回报）。
+// （双球各自独立统计，重新发球清零）。
 export function calcGoalPoints(b = ball) {
   const kills = Math.max(0, Math.floor(b.kills || 0));
   const alive = Math.max(0, b.aliveTime || 0);
+  const base = goalBasePointsAt(state.timeLeft);
   const killPts = kills * GOAL_KILL_BONUS;
   const timePts = Math.floor(alive / GOAL_ALIVE_SECONDS_PER_POINT);
+  const subtotal = base + killPts + timePts;
+  const giant = b === ball && state.giantBallTimer > 0;
+  const multiplier = giant ? GOAL_GIANT_MULTIPLIER : 1;
   return {
-    total: GOAL_BASE_POINTS + killPts + timePts,
-    base: GOAL_BASE_POINTS,
+    total: subtotal * multiplier,
+    subtotal,
+    base,
     kills,
     killPts,
     alive,
-    timePts
+    timePts,
+    giant,
+    multiplier
   };
 }
 
@@ -754,7 +777,10 @@ export function showGoalBanner(scoringTeam, goalInfo) {
   sfx.play('goal');
   state.screenShake = 0.65;
   const isBlue = scoringTeam === 'blue';
-  const g = goalInfo || { total: GOAL_BASE_POINTS, base: GOAL_BASE_POINTS, kills: 0, killPts: 0, alive: 0, timePts: 0 };
+  const baseNow = goalBasePointsAt(state.timeLeft);
+  const fallbackGiant = state.giantBallTimer > 0;
+  const fallbackMult = fallbackGiant ? GOAL_GIANT_MULTIPLIER : 1;
+  const g = goalInfo || { total: baseNow * fallbackMult, subtotal: baseNow, base: baseNow, kills: 0, killPts: 0, alive: 0, timePts: 0, giant: fallbackGiant, multiplier: fallbackMult };
   spawnParticles(ball.x, 2, ball.z, isBlue ? 0x38bdf8 : 0xf43f5e, 32, 16);
   spawnParticles(ball.x, 2.5, ball.z, 0xfacc15, 22, 14);
 
@@ -765,7 +791,7 @@ export function showGoalBanner(scoringTeam, goalInfo) {
 
   title.textContent = 'GOAL! ⚽🔥';
   title.className = `text-3xl sm:text-5xl font-black tracking-tight ${isBlue ? 'text-sky-300' : 'text-rose-300'}`;
-  sub.textContent = `${isBlue ? '蓝队' : '红队'} 破门得分 +${g.total}!（击杀${g.kills} +${g.killPts} · 存活${Math.floor(g.alive)}秒 +${g.timePts}）`;
+  sub.textContent = `${isBlue ? '蓝队' : '红队'} 破门得分 +${g.total}!（基础+${g.base} · 击杀${g.kills} +${g.killPts} · 存活${Math.floor(g.alive)}秒 +${g.timePts}${g.giant ? ` · 巨型球×${g.multiplier}` : ''}）`;
   card.style.borderColor = isBlue ? 'rgba(56,189,248,0.75)' : 'rgba(244,63,94,0.75)';
   banner.classList.remove('hidden');
   state.gameState = 'goal_pause';
@@ -842,6 +868,7 @@ export function activateDoubleBall(feedMsg) {
   extraBall.vy = 0;
   extraBall.kills = 0;
   extraBall.aliveTime = 0;
+  extraBall.powerFlash = 0;
   extraBallMesh.visible = true;
   extraBallGroup.visible = true;
   extraBallGroup.position.set(extraBall.x, extraBall.y, extraBall.z);
@@ -1146,7 +1173,7 @@ export function onGoalScored(scoringTeam, scoringBall = ball) {
   state.stats.goals++;
   showGoalBanner(scoringTeam, goalInfo);
   if (state.controlMode === 'online' && net.role === 'host') broadcastToGuests({ t: 'goal', team: scoringTeam, gi: goalInfo });
-  hooks.addFeed(`⚽ ${scoringTeam === 'blue' ? '蓝队' : '红队'} 进球! +${goalInfo.total}分（击杀${goalInfo.kills}×${GOAL_KILL_BONUS} +${goalInfo.killPts} · 存活${Math.floor(goalInfo.alive)}秒 +${goalInfo.timePts}）`);
+  hooks.addFeed(`⚽ ${scoringTeam === 'blue' ? '蓝队' : '红队'} 进球! +${goalInfo.total}分（基础+${goalInfo.base} · 击杀${goalInfo.kills}×${GOAL_KILL_BONUS} +${goalInfo.killPts} · 存活${Math.floor(goalInfo.alive)}秒 +${goalInfo.timePts}${goalInfo.giant ? ` · 巨型球×${goalInfo.multiplier}` : ''}）`);
 
   if (state.suddenDeath) {
     hooks.addFeed(`🏆 金球绝杀！${scoringTeam === 'blue' ? '蓝队' : '红队'}赢得缩圈加时赛！`);

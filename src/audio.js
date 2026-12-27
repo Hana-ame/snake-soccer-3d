@@ -32,11 +32,21 @@ export class SoundFX {
       osc.start(now); osc.stop(now + 0.14);
     } else if (type === 'powerkick') {
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
-      gain.gain.setValueAtTime(0.35, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.start(now); osc.stop(now + 0.25);
+      osc.frequency.setValueAtTime(300, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.28);
+      gain.gain.setValueAtTime(0.5, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      osc.start(now); osc.stop(now + 0.33);
+      // 低频冲击层：火焰爆射比普通踢球明显更重
+      const sub = this.ctx.createOscillator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(105, now);
+      sub.frequency.exponentialRampToValueAtTime(34, now + 0.26);
+      sub.connect(sg); sg.connect(this.ctx.destination);
+      sg.gain.setValueAtTime(0.55, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      sub.start(now); sub.stop(now + 0.31);
     } else if (type === 'crush') {
       osc.type = 'square';
       osc.frequency.setValueAtTime(190, now);

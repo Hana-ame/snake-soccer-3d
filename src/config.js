@@ -88,6 +88,8 @@ export const SEVER_DASH_TIME = 0.55;
 
 // 足球纯物理参数
 export const BALL_BASE_R = 1.35;
+export const BALL_GIANT_SCALE = 1.34; // 巨型足球半径倍率：r=1.809，贴地时离横梁仅约0.08净空，能进但很难（需贴地滚/精准直射）
+export const POWER_SHOT_RESTITUTION = 2.0; // 火焰爆射时蛇头-足球的恢复系数（普通踢球 1.15）
 export const BALL_LINEAR_DRAG = 0.60;
 export const BALL_MAX_SPEED = 36.0;
 export const WALL_RESTITUTION = 0.86;
@@ -113,10 +115,22 @@ export const LASER_RESTITUTION = 0.90;        // 缩圈激光护栏的恢复系�
 
 export const MATCH_DURATION = 120;
 
-// 动态进球得分：基础 + 球本次存活期间碾死的蛇数×每蛇加成 + 球存活每满 N 秒加成
-export const GOAL_BASE_POINTS = 1;
+// 动态进球得分：随比赛时间上升的基础分 + 球本次存活期间碾死的蛇数×每蛇加成 + 球存活每满 N 秒加成
+export const GOAL_BASE_POINTS = 1;          // 开场基础分
+export const GOAL_BASE_POINTS_MAX = 5;      // 终场基础分（比赛进行中从 1 分按档缓慢升到 5 分）
+export const GOAL_GIANT_MULTIPLIER = 2;     // 巨型足球进球：整球总得分翻倍（难进但双倍回报）
 export const GOAL_KILL_BONUS = 2;
 export const GOAL_ALIVE_SECONDS_PER_POINT = 10;
+
+// 进球基础分按比赛已进行时间线性分档：120 秒均分 5 档，每 24 秒 +1 分，最后 24 秒（及加时）为 5 分。
+// 只读取比赛计时 timeLeft，不受球存活时间/击杀数影响。
+export function goalBasePointsAt(timeLeft = MATCH_DURATION) {
+  const tiers = GOAL_BASE_POINTS_MAX - GOAL_BASE_POINTS + 1;
+  const tl = Math.max(0, Math.min(MATCH_DURATION, Number.isFinite(Number(timeLeft)) ? Number(timeLeft) : MATCH_DURATION));
+  const elapsed = MATCH_DURATION - tl;
+  const step = MATCH_DURATION / tiers; // 24s
+  return Math.min(GOAL_BASE_POINTS_MAX, GOAL_BASE_POINTS + Math.floor((elapsed + 1e-6) / step));
+}
 
 // 60Hz 固定步长物理引擎
 export const SIM_HZ = 60;

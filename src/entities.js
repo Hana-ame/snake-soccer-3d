@@ -207,6 +207,7 @@ export class Snake {
     this.cPrimary = new THREE.Color(this.primaryHex);
     this.cSecondary = new THREE.Color(this.secondaryHex);
     this.cBoost = new THREE.Color(0xfbbf24);
+    this.cPower = new THREE.Color(0xff6b1a);
 
     this.headMat = new THREE.MeshLambertMaterial({ color: this.primaryHex });
     this.bodyMat = new THREE.MeshLambertMaterial({
@@ -574,6 +575,10 @@ export class Snake {
       if (this.boosting) {
         const pulse = 0.5 + 0.5 * Math.sin(arc[i] * 2.4);
         cTmp.copy(this.cBoost).lerp(this.cPrimary, pulse * 0.35);
+      } else if (this.buffs.power > 0) {
+        // 火焰爆射持续期间整条蛇呈炽热橙色脉动，吃道具后效果一眼可见
+        const firePulse = 0.5 + 0.5 * Math.sin(arc[i] * 3.8);
+        cTmp.copy(this.cPrimary).lerp(this.cPower, 0.72 + firePulse * 0.28);
       } else {
         const stripe = Math.floor(arc[i] / 1.15) % 2 === 0;
         cTmp.copy(stripe ? this.cPrimary : this.cSecondary);
@@ -643,7 +648,7 @@ export class Snake {
     const headCenterY = SNAKE_HEAD_CENTER_Y;
     this.headGroup.position.set(this.x, headCenterY, this.z);
     this.headGroup.rotation.y = -this.visualAngle;
-    this.headMat.color.copy(this.boosting ? this.cBoost : this.cPrimary);
+    this.headMat.color.copy(this.boosting ? this.cBoost : (this.buffs.power > 0 ? this.cPower : this.cPrimary));
     this.shieldMesh.visible = this.buffs.shield > 0;
   }
 
