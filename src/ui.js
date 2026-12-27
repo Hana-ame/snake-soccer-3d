@@ -481,7 +481,8 @@ window.addEventListener('resize', () => {
 // 1) held-key 状态层：heldDirCodes 按按下顺序记录当前仍按住的方向键（最近按下优先，last-input priority）。
 //    期望方向永远是「当前按住键里最后按下的那个」，不是一次性 keydown 事件。
 // 2) 持续对账：只要键还按着，每次按键变化以及每一帧都把期望方向交给蛇的四向操舵请求。
-//    任意四向目标（含 180° 掉头）都会被接受并沿固定 TURN_RADIUS 走真实圆弧；持续对账保证复活/转向途中不吞意图。
+//    同向/90° 四向目标会被接受并沿固定 TURN_RADIUS 走真实圆弧；180° 直接回头会被 requestTurn 拒绝（返回 false）；
+//    持续对账保证复活/转向途中不吞意图。
 // 3) 松开当前键：自动回退到仍按住的较早按键并立刻生效；全部松开后保持蛇当前方向（标准贪吃蛇行为）。
 // 4) 短时 press buffer：不可操作期间（死亡等复活 / 暂停 / 回放）按下方向键保留 150ms，
 //    恢复可操作第一帧若没有按住键则尝试消费这笔 press；只有蛇真正接受转向请求才消费，过期丢弃。
@@ -593,8 +594,8 @@ export function syncHeldTurnOnRespawn() {
       const accepted = me.requestTurn(heldDir, true);
       const hostMismatch = (me.hostTurnDir !== null && me.hostTurnDir !== undefined) && me.hostTurnDir !== heldDir;
       const needResend = heldDir !== guestTurnSentDir
-        || (hostMismatch && now - guestTurnSentAt >= 30)
-        || now - guestTurnSentAt >= GUEST_TURN_RESEND_MS;
+        || (accepted && hostMismatch && now - guestTurnSentAt >= 30)
+        || (accepted && now - guestTurnSentAt >= GUEST_TURN_RESEND_MS);
       if (needResend) {
         sendToHost({ t: 'turn', dir: heldDir });
         guestTurnSentDir = heldDir;

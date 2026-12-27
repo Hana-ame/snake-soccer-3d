@@ -417,33 +417,29 @@ export class Snake {
   }
 
   // 四向锁定操舵：目标只能是四向航向（0/30/60/90 细索引）；传入任意其它细索引一律吸附到最近的四向。
-  // 任意四向目标（包括 180° 对向）都必须立即接受：方向只决定「朝哪转」，真实圆弧由 TURN_RADIUS 决定。
-  // 180° 时两条半圆等长，必须确定性锁定转向侧（turnSign）：优先朝球场中心一侧画弧，中轴线上沿用上次转向侧，
-  // 一旦开始掉头就锁定到转完或玩家改目标为止，避免浮点误差造成左右抖动与联机主客分叉。
+  // 允许同一方向与左右 90° 转向（含转弯途中改向），但禁止 180° 直接回头：目标与当前航向夹角接近 π 时返回 false，
+  // 保持原操舵目标不变，玩家需要先转 90° 再转 90°。接受的目标只决定「朝哪转」，真实圆弧由固定 TURN_RADIUS 决定。
   requestSteer(fineIdx) {
     if (typeof fineIdx !== 'number' || !Number.isFinite(fineIdx)) return false;
     const raw = ((Math.round(fineIdx) % DIR_COUNT) + DIR_COUNT) % DIR_COUNT;
     const target = fineIndexFromCardinal(cardinalFromFine(raw));
     const sameTarget = target === this.steerTarget;
-    if (sameTarget) {
-      const err = wrapAngleSigned(FINE_DIRS[target].angle - this.headingAngle);
-      if (this.turnSign !== 0 || Math.abs(err) <= 1e-7) return true;
-    }
     const targetAngle = FINE_DIRS[target].angle;
     const dAng = wrapAngleSigned(targetAngle - this.headingAngle);
+    if (sameTarget) {
+      const err = wrapAngleSigned(targetAngle - this.headingAngle);
+      if (this.turnSign !== 0 || Math.abs(err) <= 1e-7) return true;
+    }
     if (Math.abs(dAng) <= 1e-7) {
       this.steerTarget = target;
       this.turnSign = 0;
       return true;
     }
     if (Math.abs(dAng) >= Math.PI - DIR_STEP * 0.5) {
-      // +1 侧法向为 (-hz, hx)，与指向球场中心的向量 (-x, -z) 点积 = hz*x - hx*z
-      const hx = Math.cos(this.headingAngle), hz = Math.sin(this.headingAngle);
-      const inward = hz * this.x - hx * this.z;
-      this.turnSign = Math.abs(inward) > 0.5 ? (inward > 0 ? 1 : -1) : (this.lastTurnSign || 1);
-    } else {
-      this.turnSign = dAng > 0 ? 1 : -1;
+      // 180° 直接回头禁止：不改变 steerTarget / turnSign，返回 false 让输入层知道本次请求未被接受。
+      return false;
     }
+    this.turnSign = dAng > 0 ? 1 : -1;
     this.steerTarget = target;
     return true;
   }

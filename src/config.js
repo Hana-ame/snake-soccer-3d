@@ -27,7 +27,7 @@ export const DIRS = [
 ];
 
 // ==================== 四向锁定 + 真实转弯半径 ====================
-// 四向锁定（任何时刻都能按任意四向，含 180° 对向掉头；方向只决定目标，真实圆弧由固定 TURN_RADIUS 决定）；
+// 四向锁定（按键可以按四个方向，但 180° 直接回头被禁止；方向只决定目标，真实圆弧由固定 TURN_RADIUS 决定）；
 // 换向不是瞬间 90° 甩头：按固定转弯半径 TURN_RADIUS 逐帧打方向（ω = v / R），走真实圆弧；
 // 转弯途中航向量化在 DIR_COUNT 格细网格上（每格 3°），让撞球的法向/切向连续变化（切削球）且蛇身圆弧对齐。
 // 每帧总转角可能超过 3°（冲刺时更大），Snake.update 会把一帧切成若干 ≤3° 的子步积分：每个 3° 格都真实推进并写入蛇身折线。
@@ -50,8 +50,7 @@ export function wrapAnglePositive(a) {
   return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 }
 // 沿目标方向计算一帧的真实圆弧转角：转弯半径固定为 TURN_RADIUS（ω = v / R）。
-// 任意四向目标（含 180° 掉头）都合法；180° 的转向侧由 Snake.requestSteer 锁定在 turnSign，
-// 转完后才清零，避免浮点误差让左右侧来回翻转。
+// 目标由 Snake.requestSteer 接受（同向或 90° 转向；180° 直接回头会被拒绝）；turnSign 锁定画弧侧到转完。
 export function computeTurnDelta(headingAngle, steerTarget, turnSign, maxStep) {
   const targetAngle = FINE_DIRS[steerTarget].angle;
   const dAng = wrapAngleSigned(targetAngle - headingAngle);

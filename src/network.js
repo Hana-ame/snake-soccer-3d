@@ -1127,7 +1127,7 @@ export function applyGuestSnapshot(stRaw) {
     const resetNow = (s.alive && !prevAlive) || (wasGoalPause && st.gs === 'playing');
     if (mine) {
       // 自己的蛇保留本地转向意图与预测；如果房主已收到同一转向目标，则跟随房主锁定的 turnSign，
-      // 保证 180° 掉头时主客画弧方向一致（尤其球场中轴线附近）。
+      // 保证主客画弧方向一致。
       s.steerTarget = resetNow ? s.headingIdx : mySteerTarget;
       const hostSteer = (typeof sn.st === 'number') ? fineIndexFromCardinal(sn.st) : null;
       if (resetNow) {

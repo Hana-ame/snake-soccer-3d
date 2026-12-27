@@ -665,6 +665,8 @@ export function resolveCollisions(dt) {
       // Check other snakes
       for (const other of state.snakes) {
         if (other === s || !other.alive) continue;
+        // 闪烁中的蛇（无敌 / 刚复活 / 断尾穿障 / 护盾触发）不能杀死其他蛇：它的蛇身不参与致命碰撞判定。
+        if (other.invulnTimer > 0 || other.severGhostTimer > 0) continue;
         for (let i = 0; i < other.points.length - 1; i++) {
           const a = other.points[i];
           const b = other.points[i + 1];
