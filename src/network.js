@@ -456,6 +456,8 @@ function sanitizeSnapshot(st) {
       z: finiteOr(sn.z, 0, -500, 500),
       d: clampInt(sn.d, 0, 3, 0),
       hd: clampInt(sn.hd, 0, DIR_COUNT - 1, undefined),
+      st: clampInt(sn.st, 0, 3, undefined),
+      ts: (sn.ts === 1 || sn.ts === -1) ? sn.ts : 0,
       b: !!sn.b,
       l: finiteOr(sn.l, 4, 1, 500),
       sp: finiteOr(sn.sp, SNAKE_BASE_SPEED, 0, 100),
