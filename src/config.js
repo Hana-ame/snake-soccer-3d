@@ -58,8 +58,11 @@ export function computeTurnDelta(headingAngle, steerTarget, turnSign, maxStep) {
   if (turnSign !== 0) {
     const remaining = wrapAnglePositive((targetAngle - headingAngle) * turnSign);
     if (remaining <= 1e-7) return { delta: 0, arrived: true };
-    const step = Math.min(maxStep, remaining);
-    return { delta: turnSign * step, arrived: remaining <= maxStep + 1e-7 };
+    if (remaining <= Math.PI + 1e-7) {
+      const step = Math.min(maxStep, remaining);
+      return { delta: turnSign * step, arrived: remaining <= maxStep + 1e-7 };
+    }
+    // turnSign 方向需要绕劣弧（> 180°）时，按最短弧回正，避免中途回退目标时兜近一整圈。
   }
   const delta = Math.max(-maxStep, Math.min(maxStep, dAng));
   return { delta, arrived: Math.abs(dAng) <= maxStep + 1e-7 };
