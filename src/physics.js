@@ -1,7 +1,7 @@
 // ==================== 纯刚体足球物理（含香蕉球/冰面/弹球柱/双球/缩圈）、表情气泡、狂欢事件与慢动作回放 ====================
 import {
   FIELD_THEMES, DIRS, FINE_DIRS, fineIndexFromCardinal, GOAL_DEPTH, POST_R, SNAKE_HEAD_R, SNAKE_BODY_R,
-  BALL_BASE_R, BALL_GIANT_SCALE, POWER_SHOT_RESTITUTION, BALL_LINEAR_DRAG, BALL_MAX_SPEED,
+  BALL_BASE_R, BALL_GIANT_SCALE, BALL_LINEAR_DRAG, BALL_MAX_SPEED,
   WALL_RESTITUTION, NET_RESTITUTION,
   BALL_GRAVITY, BALL_AIR_DRAG, BALL_GROUND_RESTITUTION, BALL_BOUNCE_MIN_VY,
   BALL_SNAKE_FRICTION, BALL_BALL_FRICTION, MAGNUS_COEFF, BALL_SPIN_DECAY, BALL_SPIN_MAX,
@@ -121,7 +121,7 @@ function resetOutOfBoundsBall(b) {
   b.x = 0;
   b.z = (b === extraBall && Math.hypot(ball.x, ball.z) < 3.0) ? (Math.random() < 0.5 ? -3.2 : 3.2) : 0;
   b.y = b.r; b.vy = 0; b.vx = 0; b.vz = 0; b.wx = 0; b.wy = 0; b.wz = 0; b.idleTimer = 0;
-  b.kills = 0; b.aliveTime = 0; b.powerFlash = 0; // 重新发球，动态进球分累计清零
+  b.kills = 0; b.aliveTime = 0; // 重新发球，动态进球分累计清零
   b.mesh.visible = true;
   b.meshGroup.position.set(b.x, b.y, b.z);
   if (b.shadow) { b.shadow.position.y = 0.03 - b.y; b.shadow.scale.setScalar(BALL_BASE_R * 1.12); }
@@ -261,7 +261,6 @@ export function stepSingleBall(b, dt, checkGoal) {
     b.shadow.scale.setScalar(BALL_BASE_R * 1.12 * Math.max(0.5, 1 - airH * 0.055));
   }
   if (b.ring) b.ring.position.y = 0.08 - b.y;
-  if (b.powerFlash > 0) b.powerFlash = Math.max(0, b.powerFlash - dt);
   const bSpd = Math.hypot(b.vx, b.vz);
   const spinMag = Math.hypot(b.wx, b.wy, b.wz);
   if (!grounded && spinMag > 0.05) {
@@ -272,11 +271,7 @@ export function stepSingleBall(b, dt, checkGoal) {
     _spinAxis.set(b.vz, 0, -b.vx).normalize();
     b.mesh.rotateOnWorldAxis(_spinAxis, (bSpd * dt) / b.r);
   }
-  if (b.powerFlash > 0) {
-    // 火焰爆射命中后的短暂火焰金圈（按 powerFlash 剩余时间渐隐，纯视觉）
-    b.ring.material.color.setHex(0xff5a1f);
-    b.ring.material.opacity = Math.min(0.95, 0.35 + b.powerFlash * 1.4);
-  } else if (b === ball) {
+  if (b === ball) {
     const curving = spinMag > 2.2;
     b.ring.material.color.setHex(curving ? 0x22d3ee : 0xf97316);
     b.ring.material.opacity = bSpd > 2.2 ? Math.min(0.88, (bSpd - 2.2) / 14) : 0;
@@ -474,8 +469,7 @@ export function resolveCollisions(dt) {
         b.z = s.z + nz * (minHeadBall + 0.02);
 
         const snakeMass = 0.75 + Math.pow(s.bodyLength, 0.85) * 0.28;
-        const hasPowerShot = s.buffs.power > 0;
-        const e = hasPowerShot ? POWER_SHOT_RESTITUTION : 1.15;
+        const e = 1.15;
 
         const rvx = b.vx - s.vx;
         const rvy = b.vy;
@@ -525,15 +519,7 @@ export function resolveCollisions(dt) {
           b.vz *= k;
           postSpeed = BALL_MAX_SPEED;
         }
-        if (hasPowerShot) {
-          // 火焰爆射命中：更强的爆发反馈（火焰金圈、橙色爆粒、震屏与更重的音效），让爆射效果一眼可见
-          b.powerFlash = 0.45;
-          sfx.play('powerkick');
-          state.screenShake = Math.max(state.screenShake, 0.55);
-          spawnParticles(b.x, b.y + 0.2, b.z, 0xff5a1f, 8, 13);
-          spawnParticles(b.x, b.y + 0.2, b.z, 0xffe066, 8, 11);
-          spawnParticles(b.x, b.y, b.z, Math.hypot(b.wx, b.wy, b.wz) > 3.5 ? 0x22d3ee : 0xff9a3c, 8, 10);
-        } else if (postSpeed > 18) {
+        if (postSpeed > 18) {
           sfx.play('powerkick');
           state.screenShake = Math.max(state.screenShake, 0.22);
           spawnParticles(b.x, b.y, b.z, Math.hypot(b.wx, b.wy, b.wz) > 3.5 ? 0x22d3ee : 0xf97316, 8, 9);
@@ -868,7 +854,6 @@ export function activateDoubleBall(feedMsg) {
   extraBall.vy = 0;
   extraBall.kills = 0;
   extraBall.aliveTime = 0;
-  extraBall.powerFlash = 0;
   extraBallMesh.visible = true;
   extraBallGroup.visible = true;
   extraBallGroup.position.set(extraBall.x, extraBall.y, extraBall.z);

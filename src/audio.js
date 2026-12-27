@@ -37,7 +37,7 @@ export class SoundFX {
       gain.gain.setValueAtTime(0.5, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
       osc.start(now); osc.stop(now + 0.33);
-      // 低频冲击层：火焰爆射比普通踢球明显更重
+      // 低频冲击层：高速大力踢球更有重量感
       const sub = this.ctx.createOscillator();
       const sg = this.ctx.createGain();
       sub.type = 'sine';

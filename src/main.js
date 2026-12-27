@@ -393,11 +393,6 @@ export function extrapolateGuestBall(b, mesh, group, shadow, ring, dt) {
 // 房客端球体光环与物理/房主端完全一致：主球随三维角速度曲线球变青/橙，金球恒为金色
 export function updateGuestBallRing(b) {
   if (!b || !b.ring || !b.ring.material) return;
-  if (b.powerFlash > 0) {
-    b.ring.material.color.setHex(0xff5a1f);
-    b.ring.material.opacity = Math.min(0.95, 0.35 + b.powerFlash * 1.4);
-    return;
-  }
   const bSpd = Math.hypot(b.vx, b.vz);
   if (b === ball) {
     const spinMag = Math.hypot(b.wx, b.wy, b.wz);

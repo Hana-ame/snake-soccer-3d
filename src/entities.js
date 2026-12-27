@@ -572,13 +572,13 @@ export class Snake {
       const radY = SNAKE_BODY_R * 0.80 * taper;
       const centerY = radY + 0.04;
 
-      if (this.boosting) {
-        const pulse = 0.5 + 0.5 * Math.sin(arc[i] * 2.4);
-        cTmp.copy(this.cBoost).lerp(this.cPrimary, pulse * 0.35);
-      } else if (this.buffs.power > 0) {
-        // 火焰爆射持续期间整条蛇呈炽热橙色脉动，吃道具后效果一眼可见
+      if (this.buffs.power > 0) {
+        // 火焰爆射持续期间整条蛇呈炽热橙色脉动（优先于普通加速黄色），一眼看出无限加速状态
         const firePulse = 0.5 + 0.5 * Math.sin(arc[i] * 3.8);
         cTmp.copy(this.cPrimary).lerp(this.cPower, 0.72 + firePulse * 0.28);
+      } else if (this.boosting) {
+        const pulse = 0.5 + 0.5 * Math.sin(arc[i] * 2.4);
+        cTmp.copy(this.cBoost).lerp(this.cPrimary, pulse * 0.35);
       } else {
         const stripe = Math.floor(arc[i] / 1.15) % 2 === 0;
         cTmp.copy(stripe ? this.cPrimary : this.cSecondary);
@@ -648,7 +648,7 @@ export class Snake {
     const headCenterY = SNAKE_HEAD_CENTER_Y;
     this.headGroup.position.set(this.x, headCenterY, this.z);
     this.headGroup.rotation.y = -this.visualAngle;
-    this.headMat.color.copy(this.boosting ? this.cBoost : (this.buffs.power > 0 ? this.cPower : this.cPrimary));
+    this.headMat.color.copy(this.buffs.power > 0 ? this.cPower : (this.boosting ? this.cBoost : this.cPrimary));
     this.shieldMesh.visible = this.buffs.shield > 0;
   }
 
@@ -782,11 +782,15 @@ export class Snake {
       wantsBoost = this.cachedAiBoost;
     }
 
-    // Short snakes CANNOT boost; boosting continuously consumes bodyLength + drops poop
+    // 火焰爆射=无限加速状态：buff期间强制 boosting（自动加速、不耗长度、不掉便便、无视短身限制）。
+    // 普通加速(手动Space/AI)仍受 MIN_BOOST_LEN 限制并消耗 bodyLength + 拉便便。
+    const infiniteBoost = this.buffs.power > 0;
     const canBoost = this.bodyLength > MIN_BOOST_LEN;
-    this.boosting = wantsBoost && canBoost;
+    this.boosting = infiniteBoost || (wantsBoost && canBoost);
 
-    if (this.boosting) {
+    if (infiniteBoost) {
+      this.boostPoopTimer = 0; // 吃火焰爆射期间不掉便便，也不消耗长度
+    } else if (this.boosting) {
       this.bodyLength = Math.max(MIN_BOOST_LEN, this.bodyLength - BOOST_SHRINK_RATE * dt);
       this.boostPoopTimer += dt;
       if (this.boostPoopTimer >= POOP_INTERVAL) {

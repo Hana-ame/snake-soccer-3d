@@ -426,7 +426,7 @@ function sanitizeLobbyPlayers(raw) {
 
 function sanitizeSnapshot(st) {
   if (!st || typeof st !== 'object' || !Number.isInteger(st.sq) || st.sq < 1) return null;
-  const ball = Array.isArray(st.ball) && st.ball.length >= 5 ? st.ball.slice(0, 11).map(v => finiteOr(v, 0, -500, 500)) : null;
+  const ball = Array.isArray(st.ball) && st.ball.length >= 5 ? st.ball.slice(0, 10).map(v => finiteOr(v, 0, -500, 500)) : null;
   if (!ball) return null;
   const out = { ...st };
   out.sq = st.sq;
@@ -440,7 +440,7 @@ function sanitizeSnapshot(st) {
   out.ftb = finiteOr(st.ftb, 0, 0, 60);
   out.ftr = finiteOr(st.ftr, 0, 0, 60);
   out.ball = ball;
-  out.eb = Array.isArray(st.eb) && st.eb.length >= 5 ? st.eb.slice(0, 11).map(v => finiteOr(v, 0, -500, 500)) : null;
+  out.eb = Array.isArray(st.eb) && st.eb.length >= 5 ? st.eb.slice(0, 10).map(v => finiteOr(v, 0, -500, 500)) : null;
   out.sd = !!st.sd;
   out.si = finiteOr(st.si, 0, 0, Math.max(0, state.HALF_W * 0.5));
   out.gh = finiteOr(st.gh, state.GOAL_HALF_H, 1, Math.max(2, state.baseGoalHalfH * 1.55));
@@ -861,8 +861,7 @@ export function broadcastStateToGuest() {
       Math.round(ball.vy * 100) / 100,
       Math.round(ball.wx * 100) / 100,
       Math.round(ball.wy * 100) / 100,
-      Math.round(ball.wz * 100) / 100,
-      Math.round((ball.powerFlash || 0) * 100) / 100
+      Math.round(ball.wz * 100) / 100
     ],
     eb: extraBall.active ? [
       Math.round(extraBall.x * 100) / 100,
@@ -874,8 +873,7 @@ export function broadcastStateToGuest() {
       Math.round(extraBall.vz * 100) / 100,
       Math.round(extraBall.wx * 100) / 100,
       Math.round(extraBall.wy * 100) / 100,
-      Math.round(extraBall.wz * 100) / 100,
-      Math.round((extraBall.powerFlash || 0) * 100) / 100
+      Math.round(extraBall.wz * 100) / 100
     ] : null,
     sd: state.suddenDeath ? 1 : 0,
     si: Math.round(state.shrinkInset * 100) / 100,
@@ -1081,7 +1079,6 @@ export function applyGuestSnapshot(stRaw) {
   ball.wx = st.ball.length > 7 ? st.ball[7] : 0;
   ball.wy = st.ball.length > 8 ? st.ball[8] : 0;
   ball.wz = st.ball.length > 9 ? st.ball[9] : 0;
-  ball.powerFlash = st.ball.length > 10 ? Math.max(0, st.ball[10] || 0) : 0;
   if (ball.y < ball.r) ball.y = ball.r;
   ballGroup.scale.setScalar(ball.r / BALL_BASE_R);
   ballGroup.position.set(ball.x, ball.y, ball.z);
@@ -1098,7 +1095,6 @@ export function applyGuestSnapshot(stRaw) {
     extraBall.y = st.eb[3]; extraBall.vy = st.eb[4];
     extraBall.vx = st.eb[5]; extraBall.vz = st.eb[6];
     extraBall.wx = st.eb[7] || 0; extraBall.wy = st.eb[8] || 0; extraBall.wz = st.eb[9] || 0;
-    extraBall.powerFlash = st.eb.length > 10 ? Math.max(0, st.eb[10] || 0) : 0;
     if (extraBall.y < extraBall.r) extraBall.y = extraBall.r;
     extraBall.mesh.visible = true;
     extraBall.meshGroup.visible = true;

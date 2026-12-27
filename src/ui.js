@@ -63,6 +63,9 @@ export function updateHUD() {
     if (!p1.alive) {
       st.textContent = `复活 ${Math.ceil(p1.respawnTimer)}s`;
       st.className = 'text-rose-400';
+    } else if (p1.buffs.power > 0) {
+      st.textContent = '🔥 无限加速中';
+      st.className = 'text-orange-300';
     } else if (p1.boosting) {
       st.textContent = '🚀 加速拉屎中';
       st.className = 'text-amber-300';
@@ -80,7 +83,7 @@ export function updateHUD() {
   const goalBase = goalBasePointsAt(state.timeLeft);
   pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-amber-200">⚽ 进球基础 ${goalBase}分</span>`);
   if (p1 && p1.alive) {
-    if (p1.buffs.power > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-orange-300">⚡ 爆射 ${p1.buffs.power.toFixed(1)}s</span>`);
+    if (p1.buffs.power > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-orange-300">⚡ 无限加速 ${p1.buffs.power.toFixed(1)}s</span>`);
     if (p1.buffs.shield > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-sky-300">🛡️ 护盾 ${p1.buffs.shield.toFixed(1)}s</span>`);
     if (p1.buffs.magnet > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-purple-300">🧲 磁铁 ${p1.buffs.magnet.toFixed(1)}s</span>`);
   }

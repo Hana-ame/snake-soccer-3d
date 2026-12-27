@@ -89,7 +89,6 @@ export const SEVER_DASH_TIME = 0.55;
 // 足球纯物理参数
 export const BALL_BASE_R = 1.35;
 export const BALL_GIANT_SCALE = 1.34; // 巨型足球半径倍率：r=1.809，贴地时离横梁仅约0.08净空，能进但很难（需贴地滚/精准直射）
-export const POWER_SHOT_RESTITUTION = 2.0; // 火焰爆射时蛇头-足球的恢复系数（普通踢球 1.15）
 export const BALL_LINEAR_DRAG = 0.60;
 export const BALL_MAX_SPEED = 36.0;
 export const WALL_RESTITUTION = 0.86;
@@ -137,7 +136,7 @@ export const SIM_HZ = 60;
 export const FIXED_DT = 1 / SIM_HZ;
 
 export const POWERUP_TYPES = [
-  { id: 'power',  label: '⚡ 火焰爆射', color: 0xf97316, duration: 8 },
+  { id: 'power',  label: '⚡ 火焰爆射', color: 0xf97316, duration: 8 }, // 8秒无限加速（自动boosting、不耗长度/不掉便便）
   { id: 'shield', label: '🛡️ 金钟罩',   color: 0x38bdf8, duration: 8.5 },
   { id: 'magnet', label: '🧲 美食磁铁', color: 0xa855f7, duration: 7.5 },
   { id: 'freeze', label: '❄️ 冰冻敌方', color: 0x22d3ee, duration: 3.6 },
