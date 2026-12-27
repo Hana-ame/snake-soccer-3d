@@ -577,7 +577,7 @@ function consumeBufferedDirForP2() {
 }
 
 // 响应当前按键状态：每次 press/release 以及每一帧都调用，对可操作蛇持续对账。
-// 有按住键时以 held-key 栈顶为准（last-input priority）并持续 requestTurn（任意四向目标都会立即接受并沿固定半径画弧）；
+// 有按住键时以 held-key 栈顶为准（last-input priority）并持续 requestTurn（同向/90° 目标立即接受并沿固定半径画弧，180° 直接回头被拒绝）；
 // 无按住键时才尝试消费 150ms 内的短时 press buffer。覆盖本地 1P/2P、联机房主与房客预测。
 export function syncHeldTurnOnRespawn() {
   const now = performance.now();

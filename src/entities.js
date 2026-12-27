@@ -339,8 +339,8 @@ export class Snake {
     this.headingIdx = fineIndexFromCardinal(this.spawnDir);         // 细方向网格航向（每格 3°）
     this.headingAngle = FINE_DIRS[this.headingIdx].angle;           // 连续航向角（转向积累用）
     this.steerTarget = this.headingIdx;                             // 当前操舵目标（细网格索引）
-    this.turnSign = 0;                                              // 当前转向侧（+1/-1，0=已对准目标）；180° 掉头时锁定一侧
-    this.lastTurnSign = 1;                                          // 上次转向侧（中轴线上 180° 掉头的确定性回退）
+    this.turnSign = 0;                                              // 当前转向侧（+1/-1，0=已对准目标）；转向过程中锁定画弧侧
+    this.lastTurnSign = 1;                                          // 上次转向侧（保留字段）
     this.lastPathHeading = this.headingIdx;                         // 最近一次写入蛇身折线的航向
     this.visualAngle = this.headingAngle;
     this.turnDistAccum = 1.0;
