@@ -207,7 +207,8 @@ export class Snake {
     this.cPrimary = new THREE.Color(this.primaryHex);
     this.cSecondary = new THREE.Color(this.secondaryHex);
     this.cBoost = new THREE.Color(0xfbbf24);
-    this.cPower = new THREE.Color(0xff6b1a);
+    // 无限加速（火焰爆射）状态色必须保留队伍色相：蓝队冰蓝/青、红队橙红，避免两队都变橙色分不清队伍
+    this.cPower = this.team === 'blue' ? new THREE.Color(0x22d3ee) : new THREE.Color(0xff6b1a);
 
     this.headMat = new THREE.MeshLambertMaterial({ color: this.primaryHex });
     this.bodyMat = new THREE.MeshLambertMaterial({
@@ -573,9 +574,9 @@ export class Snake {
       const centerY = radY + 0.04;
 
       if (this.buffs.power > 0) {
-        // 火焰爆射持续期间整条蛇呈炽热橙色脉动（优先于普通加速黄色），一眼看出无限加速状态
+        // 火焰爆射持续期间：沿蛇身脉动的队伍色火焰（蓝队冰蓝/青、红队橙红），既醒目又能一眼分清队伍
         const firePulse = 0.5 + 0.5 * Math.sin(arc[i] * 3.8);
-        cTmp.copy(this.cPrimary).lerp(this.cPower, 0.72 + firePulse * 0.28);
+        cTmp.copy(this.cPrimary).lerp(this.cPower, 0.45 + firePulse * 0.55);
       } else if (this.boosting) {
         const pulse = 0.5 + 0.5 * Math.sin(arc[i] * 2.4);
         cTmp.copy(this.cBoost).lerp(this.cPrimary, pulse * 0.35);
@@ -648,7 +649,13 @@ export class Snake {
     const headCenterY = SNAKE_HEAD_CENTER_Y;
     this.headGroup.position.set(this.x, headCenterY, this.z);
     this.headGroup.rotation.y = -this.visualAngle;
-    this.headMat.color.copy(this.buffs.power > 0 ? this.cPower : (this.boosting ? this.cBoost : this.cPrimary));
+    if (this.buffs.power > 0) {
+      // 蛇头保留队伍色：在队伍主色与队伍火焰色之间脉动（蓝队青蓝、红队橙红）
+      const hp = 0.5 + 0.5 * Math.sin(performance.now() * 0.012);
+      this.headMat.color.copy(this.cPrimary).lerp(this.cPower, 0.7 + hp * 0.3);
+    } else {
+      this.headMat.color.copy(this.boosting ? this.cBoost : this.cPrimary);
+    }
     this.shieldMesh.visible = this.buffs.shield > 0;
   }
 

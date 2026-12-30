@@ -54,7 +54,7 @@ export const state = {
   activeEmotes: [],
 
   // 中场狂欢事件与慢动作回放
-  nextChaosTime: 90,
+  nextChaosTime: MATCH_DURATION - 30,
   giantGoalTimer: 0,
   doubleBallTimer: 0,
   finalDoubleBallTriggered: false,

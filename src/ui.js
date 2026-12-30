@@ -87,7 +87,7 @@ export function updateHUD() {
     if (p1.buffs.shield > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-sky-300">🛡️ 护盾 ${p1.buffs.shield.toFixed(1)}s</span>`);
     if (p1.buffs.magnet > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-purple-300">🧲 磁铁 ${p1.buffs.magnet.toFixed(1)}s</span>`);
   }
-  if (state.giantBallTimer > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-amber-300">💣 巨型足球(进球×2) ${state.giantBallTimer.toFixed(1)}s</span>`);
+  if (state.giantBallTimer > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-amber-300">💣 巨型足球(贴地滚入才有效 · 仅基础分×2) ${state.giantBallTimer.toFixed(1)}s</span>`);
   if (state.freezeTeamTimer.red > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 红队冰冻 ${state.freezeTeamTimer.red.toFixed(1)}s</span>`);
   if (state.freezeTeamTimer.blue > 0) pills.push(`<span class="glass px-2.5 py-0.5 rounded-full text-xs font-bold text-cyan-300">❄️ 蓝队冰冻 ${state.freezeTeamTimer.blue.toFixed(1)}s</span>`);
 

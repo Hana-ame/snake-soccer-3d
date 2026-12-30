@@ -40,7 +40,7 @@ export function startMatch() {
   state.giantGoalTimer = 0;
   state.doubleBallTimer = 0;
   state.finalDoubleBallTriggered = false;
-  state.nextChaosTime = 90;
+  state.nextChaosTime = MATCH_DURATION - 30; // 开赛 30 秒后首次中场狂欢，之后每 30 秒一次（随每局时长自适应）
   state.suddenDeath = false;
   state.suddenDeathEndTimer = 0;
   state.shrinkInset = 0;

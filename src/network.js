@@ -951,7 +951,7 @@ export function handleGuestMessage(msg) {
   } else if (msg.t === 'feed') {
     hooks.addFeed(String(msg.msg == null ? '' : msg.msg).slice(0, 240));
   } else if (msg.t === 'goal') {
-    if (msg.team === 'blue' || msg.team === 'red') hooks.showGoalBanner(msg.team, msg.gi || { total: 0, subtotal: 0, base: 0, kills: 0, killPts: 0, alive: 0, timePts: 0, giant: false, multiplier: 1 });
+    if (msg.team === 'blue' || msg.team === 'red') hooks.showGoalBanner(msg.team, msg.gi || { total: 0, subtotal: 0, base: 0, basePts: 0, kills: 0, killPts: 0, alive: 0, timePts: 0, giant: false, multiplier: 1 });
   } else if (msg.t === 'end') {
     state.scoreBlue = clampInt(msg.sb, 0, 999, state.scoreBlue);
     state.scoreRed = clampInt(msg.sr, 0, 999, state.scoreRed);
